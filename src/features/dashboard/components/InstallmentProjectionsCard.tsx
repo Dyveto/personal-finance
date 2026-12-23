@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoneyCOP } from "@/lib/finance/money";
 import type { ProjectedInstallment } from "@/lib/finance/projections";
+import { estimateMonthlyInterest } from "@/lib/finance/interest";
 import {
   buildStatementCycleSummaries,
   type StatementCycleSummary,
@@ -270,7 +271,7 @@ export function InstallmentProjectionsCard({
                     </div>
                   </div>
 
-                  {/* Desglose explícito: Cuotas/Compras vs. Cuota de Manejo */}
+                  {/* Desglose explícito: Cuotas/Compras vs. Cuota de Manejo e Interés Estimado */}
                   <div className="mt-2.5 p-2.5 rounded-lg bg-white/80 dark:bg-[#131B2E]/80 border border-slate-200/80 dark:border-white/[0.06] space-y-1 text-[11px]">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-600 dark:text-[#94A3B8]">Compras / cuotas:</span>
@@ -292,6 +293,32 @@ export function InstallmentProjectionsCard({
                           : "$0 (Exenta)"}
                       </span>
                     </div>
+                    {(() => {
+                      const matchedCard = creditCards?.find((c) => c.id === group.accountId);
+                      if (
+                        !matchedCard ||
+                        !matchedCard.interest_mode ||
+                        matchedCard.interest_mode === "none"
+                      ) {
+                        return null;
+                      }
+                      const interestEval = estimateMonthlyInterest({
+                        principalBalance: matchedCard.current_balance,
+                        interestMode: matchedCard.interest_mode,
+                        declaredRate: matchedCard.declared_interest_rate,
+                      });
+                      if (parseFloat(interestEval.estimatedInterest) <= 0) return null;
+                      return (
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-white/[0.05]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
+                            Interés estimado ({interestEval.effectiveMonthlyRatePercent}% M.V.):
+                          </span>
+                          <span className="font-heading font-semibold text-amber-700 dark:text-amber-300">
+                            ~{formatMoneyCOP(interestEval.estimatedInterest)}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Lista de cuotas (incluidas compras a 1 cuota) */}

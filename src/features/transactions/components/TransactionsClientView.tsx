@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   PlusCircle,
   Search,
@@ -149,9 +150,10 @@ export function TransactionsClientView({
   // Estados de filtros
   const [searchInput, setSearchInput] = useState("");
   const [searchTags, setSearchTags] = useState<string[]>([]);
-  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense" | "transfer">("all");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedCategoryNames, setSelectedCategoryNames] = useState<string[]>([]);
+  const [categoryMatchMode, setCategoryMatchMode] = useState<"any" | "all">("any");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
@@ -194,9 +196,9 @@ export function TransactionsClientView({
   };
 
   // Cambio reactivo de filtro de tipo en barra de filtros (sincronizado con categoryViewTab)
-  const handleTypeFilterChange = (type: "all" | "income" | "expense") => {
+  const handleTypeFilterChange = (type: "all" | "income" | "expense" | "transfer") => {
     setTypeFilter(type);
-    setCategoryViewTab(type);
+    setCategoryViewTab(type === "transfer" ? "all" : type);
   };
 
   // Manejador para clic en tarjeta de gastos de una categoría en "Totales por Categoría"
@@ -332,13 +334,28 @@ export function TransactionsClientView({
         return false;
       }
 
-      // Filtro por categoría (unificado por nombre base y multi-select)
+      // Filtro por categoría (multi-categoría y multi-select con modo Cualquiera / Todas)
+      const txCats =
+        tx.categories && tx.categories.length > 0
+          ? tx.categories
+          : tx.category_ids && tx.category_ids.length > 0
+            ? tx.category_ids
+                .map((cid) => categoriesMap.get(cid))
+                .filter((c): c is CategoryRow => Boolean(c))
+            : categoriesMap.get(tx.category_id)
+              ? [categoriesMap.get(tx.category_id)!]
+              : [];
+
       if (selectedCategoryNames.length > 0) {
-        const cat = categoriesMap.get(tx.category_id);
-        const catName = cat?.name.trim().toLowerCase() || "";
-        const matches = selectedCategoryNames.some(
-          (name) => name.trim().toLowerCase() === catName
-        );
+        const txCatNamesLower = txCats.map((c) => c.name.trim().toLowerCase());
+        const matches =
+          categoryMatchMode === "all"
+            ? selectedCategoryNames.every((name) =>
+                txCatNamesLower.includes(name.trim().toLowerCase())
+              )
+            : selectedCategoryNames.some((name) =>
+                txCatNamesLower.includes(name.trim().toLowerCase())
+              );
         if (!matches) {
           return false;
         }
@@ -352,9 +369,9 @@ export function TransactionsClientView({
         return false;
       }
 
-      // Filtro por palabras clave de búsqueda (descripción, notas, categoría o cuenta) - Lógica OR
+      // Filtro por palabras clave de búsqueda (descripción, notas, categorías o cuenta) - Lógica OR
       if (activeKeywords.length > 0) {
-        const catName = categoriesMap.get(tx.category_id)?.name || "";
+        const catName = txCats.map((c) => c.name).join(" ");
         const accName = accountsMap.get(tx.account_id)?.name || "";
         const matches = matchesSearchKeywords(tx, catName, accName, activeKeywords);
         if (!matches) {
@@ -368,6 +385,7 @@ export function TransactionsClientView({
     transactions,
     selectedAccountIds,
     selectedCategoryNames,
+    categoryMatchMode,
     startDate,
     endDate,
     searchInput,
@@ -388,8 +406,17 @@ export function TransactionsClientView({
   let overallIncome = "0.00";
   let overallExpense = "0.00";
   for (const tx of transactions) {
+    if (tx.is_reimbursement) continue;
     const amtStr = roundMoney(tx.amount);
-    if (tx.transaction_type === "income") {
+    if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+      const gmfStr =
+        tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+          ? roundMoney(tx.four_per_thousand_amount)
+          : "0.00";
+      if (parseFloat(gmfStr) > 0) {
+        overallExpense = addMoney(overallExpense, gmfStr);
+      }
+    } else if (tx.transaction_type === "income") {
       overallIncome = addMoney(overallIncome, amtStr);
     } else {
       overallExpense = addMoney(overallExpense, amtStr);
@@ -420,6 +447,7 @@ export function TransactionsClientView({
     const incomeMap = new Map<string, CategoryAccumulator>();
 
     for (const tx of categoryBaseTransactions) {
+      if (tx.is_reimbursement) continue;
       const amtStr = roundMoney(tx.amount);
       const cat = categoriesMap.get(tx.category_id);
       const catId = tx.category_id || "uncategorized";
@@ -427,7 +455,15 @@ export function TransactionsClientView({
       const catIcon = cat?.icon || null;
       const mapKey = catName.trim().toLowerCase();
 
-      if (tx.transaction_type === "income") {
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        const gmfStr =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? roundMoney(tx.four_per_thousand_amount)
+            : "0.00";
+        if (parseFloat(gmfStr) > 0) {
+          fExpense = addMoney(fExpense, gmfStr);
+        }
+      } else if (tx.transaction_type === "income") {
         fIncome = addMoney(fIncome, amtStr);
         const prev = incomeMap.get(mapKey) || {
           id: catId,
@@ -924,6 +960,18 @@ export function TransactionsClientView({
             >
               Gastos ({transactions.filter((t) => t.transaction_type === "expense").length})
             </Button>
+            <Button
+              variant={typeFilter === "transfer" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => handleTypeFilterChange("transfer")}
+              className={
+                typeFilter === "transfer"
+                  ? "bg-sky-600 text-white hover:bg-sky-700 rounded-xl text-xs shadow-[0_0_12px_rgba(2,132,199,0.25)]"
+                  : "text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+              }
+            >
+              Transferencias ({transactions.filter((t) => t.transaction_type === "transfer").length})
+            </Button>
           </div>
 
           {/* Badges de Palabras clave de Búsqueda (Multi-Tag OR) */}
@@ -1032,13 +1080,28 @@ export function TransactionsClientView({
                 </span>
               ))}
               {selectedCategoryNames.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategoryNames([])}
-                  className="text-xs text-rose-500 hover:text-rose-600 font-semibold hover:underline px-1 py-0.5"
-                >
-                  Limpiar todas
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCategoryMatchMode((prev) => (prev === "any" ? "all" : "any"))
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.1] text-[11px] font-semibold text-slate-700 dark:text-[#CBD5E1] hover:border-amber-500/40 transition-colors"
+                    title="Cambiar modo de coincidencia entre categorías"
+                  >
+                    <span>Modo:</span>
+                    <span className="text-amber-700 dark:text-[#D4AF37]">
+                      {categoryMatchMode === "all" ? "Todas (Y)" : "Cualquiera (O)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryNames([])}
+                    className="text-xs text-rose-500 hover:text-rose-600 font-semibold hover:underline px-1 py-0.5"
+                  >
+                    Limpiar todas
+                  </button>
+                </>
               )}
             </div>
           )}
@@ -1399,8 +1462,24 @@ export function TransactionsClientView({
           <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
             {filteredTransactions.map((tx) => {
               const isIncome = tx.transaction_type === "income";
+              const isTransfer = tx.transaction_type === "transfer";
               const account = accountsMap.get(tx.account_id);
+              const destinationAccount = tx.destination_account_id
+                ? accountsMap.get(tx.destination_account_id)
+                : undefined;
               const category = categoriesMap.get(tx.category_id);
+              const txCategoriesList =
+                tx.categories && tx.categories.length > 0
+                  ? tx.categories
+                  : tx.category_ids && tx.category_ids.length > 0
+                    ? tx.category_ids
+                        .map((cid) => categoriesMap.get(cid))
+                        .filter((c): c is CategoryRow => Boolean(c))
+                    : category
+                      ? [category]
+                      : [];
+              const visibleCategories = txCategoriesList.slice(0, 2);
+              const hiddenCategoriesCount = Math.max(0, txCategoriesList.length - visibleCategories.length);
               const isCredit = account?.account_type === "credit_card";
 
               return (
@@ -1413,11 +1492,15 @@ export function TransactionsClientView({
                       className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
                         isIncome
                           ? "bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25"
-                          : "bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/25"
+                          : isTransfer
+                            ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/25"
+                            : "bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/25"
                       }`}
                     >
                       {isIncome ? (
                         <ArrowDownRight className="w-5 h-5" />
+                      ) : isTransfer ? (
+                        <ArrowLeftRight className="w-5 h-5" />
                       ) : (
                         <ArrowUpRight className="w-5 h-5" />
                       )}
@@ -1428,6 +1511,11 @@ export function TransactionsClientView({
                         <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words sm:truncate">
                           {tx.description}
                         </h4>
+                        {isTransfer && (
+                          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-sky-300 text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
+                            TRANSFERENCIA
+                          </span>
+                        )}
                         {/^(Pago Mínimo|Pago Total del Mes|Pago Deuda Total|Abono Personalizado|Abono a tarjeta|Pago extracto)/i.test(
                           tx.description
                         ) && (
@@ -1460,14 +1548,46 @@ export function TransactionsClientView({
                       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1 sm:mt-0.5">
                         <span>{tx.transaction_date}</span>
                         <span className="hidden sm:inline">•</span>
-                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                          <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
-                            {category?.name || "Sin categoría"}
-                          </span>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                          {visibleCategories.length > 0 ? (
+                            <>
+                              {visibleCategories.map((cat, idx) => (
+                                <span
+                                  key={`${tx.id}-${cat.id}`}
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium max-w-full break-words ${
+                                    idx === 0 && txCategoriesList.length > 1
+                                      ? "bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/25"
+                                      : "bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-[#E2E8F0] border border-slate-200/70 dark:border-white/[0.08]"
+                                  }`}
+                                >
+                                  {cat.name}
+                                </span>
+                              ))}
+                              {hiddenCategoriesCount > 0 && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-white/[0.12] text-slate-700 dark:text-[#CBD5E1]">
+                                  +{hiddenCategoriesCount}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
+                              Sin categoría
+                            </span>
+                          )}
                           <span>•</span>
-                          <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8]">
-                            {isCredit ? <CreditCard className="w-3 h-3" /> : <Wallet className="w-3 h-3" />}
-                            <span>{account?.name || "Cuenta desconocida"}</span>
+                          <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8] min-w-0 break-words">
+                            {isTransfer ? (
+                              <ArrowLeftRight className="w-3 h-3 text-sky-600 dark:text-sky-400 flex-shrink-0" />
+                            ) : isCredit ? (
+                              <CreditCard className="w-3 h-3 flex-shrink-0" />
+                            ) : (
+                              <Wallet className="w-3 h-3 flex-shrink-0" />
+                            )}
+                            <span>
+                              {isTransfer
+                                ? `${account?.name || "Origen"} → ${destinationAccount?.name || "Destino"}`
+                                : account?.name || "Cuenta desconocida"}
+                            </span>
                           </span>
                         </div>
                       </div>
@@ -1480,10 +1600,12 @@ export function TransactionsClientView({
                         className={`text-base sm:text-lg font-heading font-extrabold tracking-tight ${
                           isIncome
                             ? "text-[#10B981]"
-                            : "text-slate-900 dark:text-[#F8FAFC]"
+                            : isTransfer
+                              ? "text-sky-600 dark:text-sky-400"
+                              : "text-slate-900 dark:text-[#F8FAFC]"
                         }`}
                       >
-                        {isIncome ? "+" : "-"}
+                        {isIncome ? "+" : isTransfer ? "" : "-"}
                         {formatMoneyCOP(tx.amount)}
                       </div>
                       {tx.is_four_per_thousand_applied && tx.four_per_thousand_amount ? (
@@ -1550,7 +1672,25 @@ export function TransactionsClientView({
       <TransactionDetailsDialog
         transaction={viewingTransaction}
         account={viewingTransaction ? accountsMap.get(viewingTransaction.account_id) : undefined}
+        destinationAccount={
+          viewingTransaction?.destination_account_id
+            ? accountsMap.get(viewingTransaction.destination_account_id)
+            : undefined
+        }
         category={viewingTransaction ? categoriesMap.get(viewingTransaction.category_id) : undefined}
+        categories={
+          viewingTransaction
+            ? viewingTransaction.categories && viewingTransaction.categories.length > 0
+              ? viewingTransaction.categories
+              : viewingTransaction.category_ids && viewingTransaction.category_ids.length > 0
+                ? viewingTransaction.category_ids
+                    .map((cid) => categoriesMap.get(cid))
+                    .filter((c): c is CategoryRow => Boolean(c))
+                : categoriesMap.get(viewingTransaction.category_id)
+                  ? [categoriesMap.get(viewingTransaction.category_id)!]
+                  : []
+            : undefined
+        }
         onClose={() => setViewingTransaction(null)}
       />
 

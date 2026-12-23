@@ -137,6 +137,10 @@ export async function createAccount(
         validatedData.account_type === "credit_card" ? (validatedData.management_fee ?? 0) : null,
       management_fee_type:
         validatedData.account_type === "credit_card" ? (validatedData.management_fee_type ?? "exempt") : null,
+      interest_mode:
+        validatedData.account_type === "credit_card" ? (validatedData.interest_mode ?? "none") : null,
+      declared_interest_rate:
+        validatedData.account_type === "credit_card" ? (validatedData.declared_interest_rate ?? null) : null,
       has_four_per_thousand:
         validatedData.account_type === "bank" && "has_four_per_thousand" in validatedData
           ? Boolean(validatedData.has_four_per_thousand)
@@ -250,6 +254,12 @@ export async function updateAccount(
       if (validatedData.management_fee_type !== undefined) {
         updatePayload.management_fee_type = validatedData.management_fee_type;
       }
+      if (validatedData.interest_mode !== undefined) {
+        updatePayload.interest_mode = validatedData.interest_mode;
+      }
+      if (validatedData.declared_interest_rate !== undefined) {
+        updatePayload.declared_interest_rate = validatedData.declared_interest_rate;
+      }
     } else {
       // Para cuentas estándar (efectivo y bancos), se permite ajustar el saldo disponible
       const balance =
@@ -266,6 +276,8 @@ export async function updateAccount(
       updatePayload.payment_due_day = null;
       updatePayload.management_fee = null;
       updatePayload.management_fee_type = null;
+      updatePayload.interest_mode = null;
+      updatePayload.declared_interest_rate = null;
     }
 
     const { data: updatedAccount, error: updateError } = await supabase

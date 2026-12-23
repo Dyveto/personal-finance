@@ -8,6 +8,8 @@ import {
   addMonths,
 } from "@/lib/finance/calendar";
 
+export type InstallmentStatus = "settled_opening" | "pending";
+
 export interface ProjectedInstallment {
   transactionId: string;
   accountId?: string;
@@ -19,6 +21,8 @@ export interface ProjectedInstallment {
   closingDate: string;
   paymentDueDate: string;
   statementMonth: string; // "YYYY-MM"
+  status?: InstallmentStatus;
+  isHistoricalOpening?: boolean;
 }
 
 export interface MonthlyProjectionSummary {
@@ -44,6 +48,7 @@ export function projectTransactionInstallments(
     transaction_date: string;
     is_installment: boolean;
     installment_count: number;
+    paid_installments_count?: number;
   },
   card: {
     id?: string;
@@ -53,6 +58,7 @@ export function projectTransactionInstallments(
   }
 ): ProjectedInstallment[] {
   const count = transaction.installment_count || 1;
+  const paidCount = Math.max(0, Math.min(count, transaction.paid_installments_count ?? 0));
   const amountStr = roundMoney(transaction.amount);
 
   // 1. Dividir las cuotas con exactitud decimal y conservación de centavos
@@ -77,20 +83,37 @@ export function projectTransactionInstallments(
       card.payment_due_day
     );
     const statementMonth = `${targetYear}-${String(targetMonth).padStart(2, "0")}`;
+    const installmentNumber = i + 1;
+    const isHistoricalOpening = installmentNumber <= paidCount;
 
     projections.push({
       transactionId: transaction.id,
       accountId: card.id || transaction.account_id,
       description: transaction.description,
       accountName: card.name,
-      installmentNumber: i + 1,
+      installmentNumber,
       totalInstallments: count,
       amount: installmentAmounts[i],
       closingDate,
       paymentDueDate,
       statementMonth,
+      status: isHistoricalOpening ? "settled_opening" : "pending",
+      isHistoricalOpening,
     });
   }
 
   return projections;
+}
+
+/**
+ * Retorna únicamente las cuotas pendientes (excluyendo las cuotas históricas `settled_opening`
+ * de deudas diferidas ya iniciadas).
+ */
+export function projectPendingInstallments(
+  transaction: Parameters<typeof projectTransactionInstallments>[0],
+  card: Parameters<typeof projectTransactionInstallments>[1]
+): ProjectedInstallment[] {
+  return projectTransactionInstallments(transaction, card).filter(
+    (p) => p.status !== "settled_opening"
+  );
 }

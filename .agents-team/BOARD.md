@@ -1830,17 +1830,391 @@ Task: Implementada la entrada monetaria reutilizable en COP sin centavos en todo
    - `npm run build` -> PASS (14 rutas compiladas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - DB AGENT (Compras Diferidas Ya Iniciadas, Intereses por Tarjeta y Enlace 1:1 Pago <-> Transaction)
+Task: Auditado el esquema y aplicada migración idempotente `20260408000000_installment_history_and_card_interest.sql` en `develop` y Supabase remoto:
+1. Plan Ejecutado y Columnas Añadidas:
+   - `public.transactions`: `paid_installments_count INTEGER NOT NULL DEFAULT 0`, `historical_paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0`, `is_already_started BOOLEAN NOT NULL DEFAULT FALSE` con `CHECK` (`0 <= paid_installments_count <= installment_count`, `0 <= historical_paid_amount <= amount`).
+   - `public.accounts`: `interest_mode TEXT` (`none | fixed_rate | variable_ea | manual_per_statement`) y `declared_interest_rate NUMERIC(5,2)` con `CHECK` exclusivo para `credit_card`.
+   - `public.credit_card_statements`: `interest_amount NUMERIC(12,2) NOT NULL DEFAULT 0`, `insurance_amount NUMERIC(12,2) NOT NULL DEFAULT 0`, e índice único parcial `statements_unique_payment_tx_idx` garantizando relación 1:1 `payment_transaction_id`.
+   - `public.recalculate_account_balance`: Actualizada para descontar `historical_paid_amount` en tarjetas de crédito sin inflar deuda actual ni gastos históricos.
+2. Tipos y Despliegue:
+   - Actualizado `src/types/database.types.ts` (`CreditCardInterestMode`, columnas en `accounts`, `transactions` y `credit_card_statements`).
+   - Migración aplicada en Supabase remoto (`NOTIFY pgrst, 'reload schema';`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Deudas Diferidas Ya Iniciadas y Motor Configurable de Intereses por Tarjeta)
+Task: Implementados el alta de deudas diferidas en curso (`settled_opening`) y el motor configurable de intereses por tarjeta en `develop`:
+1. Deudas Diferidas Ya Iniciadas:
+   - `CreateInstallmentPurchaseSchema` (`src/lib/validations/finance.ts`): valida `paid_installments_count < installment_count`.
+   - `projectTransactionInstallments` y `projectPendingInstallments` (`src/lib/finance/projections.ts`): marcan cuotas previas como `settled_opening` (`isHistoricalOpening: true`) y proyectan solo las cuotas pendientes desde la siguiente cuota activa.
+   - `createInstallmentPurchase` (`src/features/transactions/actions/transaction-actions.ts`): suma únicamente el saldo pendiente (`amount - historical_paid_amount`) a la deuda de la tarjeta sin crear egresos históricos.
+2. Motor Configurable de Intereses (`src/lib/finance/interest.ts` & `src/lib/validations/account.ts`):
+   - `convertEaToMonthlyRate` y `estimateMonthlyInterest`: cálculo decimal exacto (`Decimal.js`) desde tasa M.V. (`fixed_rate`) o E.A. (`variable_ea`), o conciliación manual (`manual_per_statement`), sin tasas hardcodeadas de bancos.
+   - `CreditCardInterestModeSchema` y `DeclaredInterestRateSchema` integrados en `CreditCardAccountSchema` y `UpdateCreditCardAccountSchema`.
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (26 suites, 380 pruebas unitarias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI Deudas Diferidas Ya Iniciadas y Perfil de Intereses por Tarjeta)
+Task: Integrada la interfaz de deudas diferidas en curso y configuración/estimación de intereses en `develop`:
+1. `TransactionForm.tsx`:
+   - Modo `Ya iniciada / saldo inicial` (`is_already_started` + `paid_installments_count`) con vista previa en vivo de cuotas restantes y saldo pendiente en `COP`.
+2. `AccountForm.tsx`, `account-actions.ts` & `src/lib/validations/finance.ts`:
+   - Selector de perfil de intereses (`none`, `fixed_rate`, `variable_ea`, `manual_per_statement`) y tasa declarada (`declared_interest_rate`) con aclaración explícita de estimación informativa vs. extracto real, y esquemas `CreateAccountSchema` / `UpdateAccountSchema` sincronizados.
+3. `CreditCardsClientView.tsx` & `InstallmentProjectionsCard.tsx`:
+   - Visualización del perfil de intereses en cada tarjeta y estimación informativa `~Interés estimado (% M.V.)` en los extractos pendientes.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (26 suites, 380 pruebas unitarias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Deudas Diferidas Ya Iniciadas y Motor Configurable de Intereses por Tarjeta)
+Task: Implementados el alta de deudas diferidas en curso (`settled_opening`) y el motor configurable de intereses por tarjeta en `develop`:
+1. Deudas Diferidas Ya Iniciadas:
+   - `CreateInstallmentPurchaseSchema` (`src/lib/validations/finance.ts`): valida `paid_installments_count < installment_count`.
+   - `projectTransactionInstallments` y `projectPendingInstallments` (`src/lib/finance/projections.ts`): marcan cuotas previas como `settled_opening` (`isHistoricalOpening: true`) y proyectan solo las cuotas pendientes desde la siguiente cuota activa.
+   - `createInstallmentPurchase` (`src/features/transactions/actions/transaction-actions.ts`): suma únicamente el saldo pendiente (`amount - historical_paid_amount`) a la deuda de la tarjeta sin crear egresos históricos.
+2. Motor Configurable de Intereses (`src/lib/finance/interest.ts` & `src/lib/validations/account.ts`):
+   - `convertEaToMonthlyRate` y `estimateMonthlyInterest`: cálculo decimal exacto (`Decimal.js`) desde tasa M.V. (`fixed_rate`) o E.A. (`variable_ea`), o conciliación manual (`manual_per_statement`), sin tasas hardcodeadas de bancos.
+   - `CreditCardInterestModeSchema` y `DeclaredInterestRateSchema` integrados en `CreditCardAccountSchema` y `UpdateCreditCardAccountSchema`.
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (26 suites, 380 pruebas unitarias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI Deudas Diferidas Ya Iniciadas y Perfil de Intereses por Tarjeta)
+Task: Integrada la interfaz de deudas diferidas en curso y configuración/estimación de intereses en `develop`:
+1. `TransactionForm.tsx`:
+   - Modo `Ya iniciada / saldo inicial` (`is_already_started` + `paid_installments_count`) con vista previa en vivo de cuotas restantes y saldo pendiente en `COP`.
+2. `AccountForm.tsx`, `account-actions.ts` & `src/lib/validations/finance.ts`:
+   - Selector de perfil de intereses (`none`, `fixed_rate`, `variable_ea`, `manual_per_statement`) y tasa declarada (`declared_interest_rate`) con aclaración explícita de estimación informativa vs. extracto real, y esquemas `CreateAccountSchema` / `UpdateAccountSchema` sincronizados.
+3. `CreditCardsClientView.tsx` & `InstallmentProjectionsCard.tsx`:
+   - Visualización del perfil de intereses en cada tarjeta y estimación informativa `~Interés estimado (% M.V.)` en los extractos pendientes.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (26 suites, 380 pruebas unitarias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Final: Deuda Diferida Iniciada, Intereses, Pagos con 4x1000 y RLS)
+Task: Auditoría conjunta QA + Seguridad en la rama `develop`:
+1. **Nueva suite Vitest (`tests/unit/installment-history-and-interest.test.ts` — 11 pruebas):**
+   - Deuda diferida ya iniciada (`4/12`): marcado de cuotas `1..4` como `settled_opening`, proyección exclusiva de `5..12` como `pending`, conservación decimal COP (`1.200.000,00`), suma exclusiva del saldo pendiente (`800.000,00`) a la tarjeta sin crear egresos históricos, y rechazo de cuotas inválidas (`paid_installments_count >= installment_count` o negativas).
+   - Motor de intereses (`src/lib/finance/interest.ts`): conversión decimal `E.A. -> M.V.` con `Decimal.js`, estimación `fixed_rate` / `variable_ea` / `none`, y conciliación donde intereses reales facturados en extracto prevalecen sobre la estimación más seguros.
+   - Pago con `4x1000` y reversión (`statement-actions.ts`): rechazo cuando saldo cubre abono pero no `abono + 4x1000`, generación de transacción específica (`Abono a tarjeta - <Tarjeta>`), débito de `monto + 4x1000`, y reversión completa restaurando saldo de cuenta origen, deuda de tarjeta y eliminando la transacción vinculada.
+2. **Auditoría de Seguridad / Ownership / RLS:**
+   - Verificado que `SUPABASE_SERVICE_ROLE_KEY` y `createAdminClient` existen únicamente en `src/lib/supabase/admin.ts` (0 usos en acciones o código cliente).
+   - Verificado `supabase.auth.getUser()` y filtrado estricto `.eq("user_id", user.id)` en tarjeta, cuenta origen, transacciones y extractos, además de validación `auth.uid()` y `SET search_path = ''` en las RPCs `SECURITY DEFINER` (`20260405000000`, `20260408000000`).
+   - Pruebas anti-IDOR en `createInstallmentPurchase` y `markExtractAsPaid` bloqueando cuentas ajenas.
+3. **Gate Obligatorio (salida `0`):**
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (27 archivos, 391 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Tipo de Transacción `transfer` — Transferencias entre Cuentas)
+Task: Diseñada e implementada la migración idempotente para soportar `transaction_type = 'transfer'` y `destination_account_id` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.transactions`, `public.accounts`, `recalculate_account_balance`, `trg_sync_account_balance_on_transaction`, `update_transaction_atomic` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260410000000_transfer_transaction_type.sql` y espejo en `database/migrations/20260410000000_transfer_transaction_type.sql`.
+2. Esquema, Integridad y RLS:
+   - Añadida columna `destination_account_id UUID` (nullable para `income`/`expense`) en `public.transactions`.
+   - Actualizado `transactions_transaction_type_check` (`IN ('income', 'expense', 'transfer')`).
+   - Añadidas FKs `transactions_destination_account_fk` (`accounts(id)`) y `transactions_destination_account_owner` (`(user_id, destination_account_id) REFERENCES public.accounts(user_id, id)`), garantizando que `account_id` y `destination_account_id` pertenezcan al mismo `user_id` bajo RLS.
+   - Añadido `CHECK` `transactions_transfer_destination_check`: `transfer` exige `destination_account_id IS NOT NULL AND destination_account_id <> account_id`; `income`/`expense` exigen `destination_account_id IS NULL`.
+   - Creado índice parcial `transactions_destination_account_idx`.
+3. Funciones SQL y RPCs Atómicas:
+   - `recalculate_account_balance`: descuenta `amount` (`monto + gmf`) en la cuenta origen y acredita `GREATEST(0, amount - COALESCE(four_per_thousand_amount, 0))` en la cuenta destino (o reduce deuda si destino es `credit_card`).
+   - `trg_sync_account_balance_on_transaction`: recalcula tanto `account_id` como `destination_account_id` en `INSERT`, `UPDATE` y `DELETE`.
+   - `update_transaction_atomic`: extendida con `p_destination_account_id UUID DEFAULT NULL`, bloqueando y validando `user_id = auth.uid()` en origen y destino.
+4. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` (`destination_account_id`, `'transfer'`, relación `transactions_destination_account_owner` y firma de `update_transaction_atomic`).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (28 suites, 396 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Transferencias entre Cuentas, 4×1000 y Exclusión de KPIs)
+Task: Implementado el motor completo de transferencias (`transaction_type = 'transfer'`) en la rama `develop`:
+1. `src/lib/finance/four-per-thousand.ts`:
+   - `calculateFourPerThousand` y `breakdownFourPerThousand` ahora calculan el `0.4%` (`4×1000`) tanto para `expense` como para `transfer` cuando la cuenta origen está gravada.
+2. `src/lib/validations/finance.ts`:
+   - `CreateTransactionSchema` y `UpdateTransactionSchema` aceptan `transaction_type: 'transfer'` y `destination_account_id` obligatorio y distinto de `account_id`, prohibiendo cuotas en transferencias.
+3. `src/features/transactions/actions/transaction-actions.ts`:
+   - `createTransaction`: valida ownership y estado activo de origen y destino (`user_id = user.id`), impide originar transferencias desde `credit_card`, calcula `gmf` si `sourceAccount.has_four_per_thousand === true`, valida `saldo >= amount + gmf`, debita `amount + gmf` en origen y acredita `amount` en destino (con rollback compensatorio si falla el destino).
+   - `updateTransaction`: soporta cambio de origen/destino/monto/tipo y revierte exactamente origen (`amount + gmf` previo) y destino (`amount` previo) en el flujo atómico (`update_transaction_atomic` con `p_destination_account_id` o fallback determinístico).
+   - `deleteTransaction`: restaura `amount + gmf` en origen y revierte `amount` en destino.
+4. Exclusión de KPIs (`src/features/dashboard/components/FinancialCharts.tsx`, `src/app/(dashboard)/page.tsx`, `src/features/transactions/components/TransactionsClientView.tsx`):
+   - Las transferencias excluyen su monto principal de Ingresos y Gastos del período (sumando únicamente el `gmf` en gastos/impuestos cuando aplica).
+5. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (28 suites, 396 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Transferencias entre Cuentas en Formulario, Listado y Detalles)
+Task: Implementada la interfaz completa de transferencias (`transaction_type = 'transfer'`) en la rama `develop`:
+1. `TransactionForm.tsx`:
+   - Añadido tercer botón **Transferir** en Tipo de Movimiento con selector de **Cuenta Destino** (`destination_account_id`) filtrando la cuenta origen para evitar auto-transferencias.
+   - Vista previa en vivo de `4×1000` cuando la cuenta origen está gravada, manteniendo `CopCurrencyInput` sin centavos, pasos de `1.000` y fuente `>= 16px` en móvil.
+2. `TransactionsClientView.tsx`:
+   - Pestaña de filtro **Transferencias** (`typeFilter = 'transfer'`).
+   - Tarjetas/filas con ícono `ArrowLeftRight`, badge `TRANSFERENCIA`, ruta `Origen → Destino`, desglose `Base + 4×1000` si aplica y total sin truncamiento ni scroll horizontal.
+3. `TransactionDetailsDialog.tsx`:
+   - Modal flotante de solo lectura muestra `Transferencia entre cuentas`, ruta `Origen → Destino`, badge `TRANSFERENCIA` y desglose de `4×1000`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (28 suites, 396 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Múltiples Categorías por Transacción — `transaction_categories`)
+Task: Diseñada e implementada la migración idempotente para soportar múltiples categorías por transacción en la rama `develop`, manteniendo compatibilidad hacia atrás con `transactions.category_id`:
+1. Plan ejecutado:
+   - Auditoría de `public.categories`, `public.transactions` (`20260330000000_initial_schema.sql`) y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260409000000_transaction_categories_pivot.sql` y espejo en `database/migrations/20260409000000_transaction_categories_pivot.sql`.
+2. Esquema, Integridad y RLS:
+   - Agregada restricción `transactions_unique_owner_id UNIQUE (user_id, id)` en `public.transactions`.
+   - Creada tabla pivote `public.transaction_categories` (`transaction_id`, `category_id`, `user_id`, `created_at`, `PRIMARY KEY (transaction_id, category_id)`) con FKs directas (`ON DELETE CASCADE`) y FKs compuestas de propiedad `(user_id, transaction_id)` y `(user_id, category_id)` (`ON DELETE CASCADE`) para garantizar consistencia estricta de `user_id` entre tablas.
+   - Índices creados: `transaction_categories_transaction_idx`, `transaction_categories_category_idx`, `transaction_categories_user_idx`.
+   - RLS estricto habilitado con políticas `SELECT`, `INSERT`, `UPDATE`, `DELETE` usando `(SELECT auth.uid()) = user_id`.
+3. Compatibilidad hacia atrás:
+   - Backfill inicial idempotente desde `transactions.category_id` (`ON CONFLICT DO NOTHING`).
+   - Trigger `trg_transactions_sync_primary_category` (`sync_primary_transaction_category()`, `SECURITY DEFINER`, `SET search_path = ''`) al insertar o cambiar `transactions.category_id`.
+4. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con la tabla `transaction_categories`, sus relaciones y los tipos exportados `TransactionCategoryRow`, `TransactionCategoryInsert` y `TransactionCategoryUpdate`.
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (27 suites, 391 pruebas) -> PASS (código `0`).
+   - Nota de entorno: No se ejecutó contra una instancia local de Supabase CLI en esta sesión; aplicar el SQL en Supabase SQL Editor o `supabase db push` cuando se despliegue.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Soporte Multi-Categoría en Zod, Server Actions y Agregaciones)
+Task: Implementado soporte completo de múltiples categorías por transacción (`categoryIds: string[]`) en la rama `develop`:
+1. Esquemas Zod (`src/lib/validations/finance.ts`):
+   - `CreateTransactionSchema`, `CreateInstallmentPurchaseSchema` y `UpdateTransactionSchema` ahora aceptan `categoryIds: string[]` con deduplicación automática (`Array.from(new Set(ids))`), manteniendo compatibilidad con `category_id` y `new_category_name`.
+2. Server Actions (`src/features/transactions/actions/transaction-actions.ts`):
+   - `resolveMultipleCategories`: valida ownership (`eq("user_id", user.id)`) y compatibilidad de `category_type` para todas las categorías enviadas en una consulta `.in("id", uniqueIds)`, manteniendo `category_id` principal sincronizado.
+   - `syncTransactionCategoriesPivot`: sincroniza la tabla pivote `transaction_categories` en `createTransaction`, `createInstallmentPurchase` y `updateTransaction` sin alterar saldos ni `4x1000`.
+   - `listTransactions`: hidrata `category_ids` y `categories` (`TransactionCategorySummary[]`, ordenada con la categoría principal primero) desde `transaction_categories` sin multiplicar filas ni alterar montos, y soporta `filters.categoryId` sobre ambas fuentes.
+3. Agregaciones (`src/features/dashboard/components/FinancialCharts.tsx`):
+   - `totalExpenseSum` suma `tx.amount` exactamente **una vez por transacción** (sin doble conteo en KPIs globales) y el desglose por categoría distribuye el monto proporcionalmente entre las categorías hidratadas de la transacción.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (27 suites, 391 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI Multi-Categoría en Formulario, Lista, Detalles y Filtros)
+Task: Implementada la interfaz de múltiples categorías por transacción en la rama `develop`:
+1. `TransactionForm.tsx` (estándar + flujo SMS de 2 pasos vía `SmsTransactionModal.tsx`):
+   - Selector multi-categoría con checklist, chips removibles (`X`), estrella/botón para marcar categoría principal (`categoryIds[0]`) y soporte integrado de `+ Nueva categoría`.
+   - Envío de `category_id` (principal) y `categoryIds` en creación, compra diferida y edición.
+2. `TransactionsClientView.tsx`:
+   - Tarjetas/filas muestran hasta 2 chips de categoría (destacando la principal) + badge `+N` de overflow controlado, sin recorte ni scroll horizontal en móvil.
+   - Filtro multi-categoría actualizado para evaluar todas las categorías asignadas con selector explícito de modo de coincidencia (`Cualquiera (O)` / `Todas (Y)`), además de búsqueda por palabras clave sobre todas las categorías.
+3. `TransactionDetailsDialog.tsx`:
+   - Modal flotante de solo lectura muestra todas las categorías asignadas en chips, indicando la categoría principal cuando hay múltiples.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (27 suites, 391 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Multi-Categoría, KPIs sin Doble Conteo y RLS en `transaction_categories`)
+Task: Auditoría conjunta QA + Seguridad sobre múltiples categorías por transacción en la rama `develop`:
+1. **Nueva suite Vitest (`tests/unit/transaction-multicategory.test.ts` — 5 pruebas):**
+   - Deduplicación de `categoryIds` en `CreateTransactionSchema`, `UpdateTransactionSchema` y `createTransaction`.
+   - Sincronización de categoría principal (`transactions.category_id`) y tabla pivote `transaction_categories` al editar (`updateTransaction`).
+   - Verificación matemática de **NO doble conteo** en KPIs globales (`totalExpenseSum`) y distribución proporcional por categoría cuando una transacción tiene 2+ categorías.
+   - Rechazo anti-IDOR cuando `categoryIds` incluye una categoría perteneciente a otro usuario.
+2. **Auditoría de RLS y Ownership en `transaction_categories`:**
+   - Migración `20260409000000_transaction_categories_pivot.sql` habilita RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) y define llaves foráneas compuestas `(user_id, transaction_id)` y `(user_id, category_id)` con `ON DELETE CASCADE`, impidiendo cruces de `user_id` entre usuarios incluso a nivel de base de datos.
+   - Server Actions (`transaction-actions.ts`) obtienen `user.id` desde `supabase.auth.getUser()`, validan todas las categorías con `.eq("user_id", user.id).in("id", uniqueIds)` y sincronizan la tabla pivote filtrando por `user_id`.
+3. **Gate Obligatorio (salida `0`):**
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (28 archivos, 396 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Tipo de Transacción `transfer` — Transferencias entre Cuentas)
+Task: Diseñada e implementada la migración idempotente para soportar `transaction_type = 'transfer'` y `destination_account_id` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.transactions`, `public.accounts`, `recalculate_account_balance`, `trg_sync_account_balance_on_transaction`, `update_transaction_atomic` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260410000000_transfer_transaction_type.sql` y espejo en `database/migrations/20260410000000_transfer_transaction_type.sql`.
+2. Esquema, Integridad y RLS:
+   - Añadida columna `destination_account_id UUID` (nullable para `income`/`expense`) en `public.transactions`.
+   - Actualizado `transactions_transaction_type_check` (`IN ('income', 'expense', 'transfer')`).
+   - Añadidas FKs `transactions_destination_account_fk` (`accounts(id)`) y `transactions_destination_account_owner` (`(user_id, destination_account_id) REFERENCES public.accounts(user_id, id)`), garantizando que `account_id` y `destination_account_id` pertenezcan al mismo `user_id` bajo RLS.
+   - Añadido `CHECK` `transactions_transfer_destination_check`: `transfer` exige `destination_account_id IS NOT NULL AND destination_account_id <> account_id`; `income`/`expense` exigen `destination_account_id IS NULL`.
+   - Creado índice parcial `transactions_destination_account_idx`.
+3. Funciones SQL y RPCs Atómicas:
+   - `recalculate_account_balance`: descuenta `amount` (`monto + gmf`) en la cuenta origen y acredita `GREATEST(0, amount - COALESCE(four_per_thousand_amount, 0))` en la cuenta destino (o reduce deuda si destino es `credit_card`).
+   - `trg_sync_account_balance_on_transaction`: recalcula tanto `account_id` como `destination_account_id` en `INSERT`, `UPDATE` y `DELETE`.
+   - `update_transaction_atomic`: extendida con `p_destination_account_id UUID DEFAULT NULL`, bloqueando y validando `user_id = auth.uid()` en origen y destino.
+4. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` (`destination_account_id`, `'transfer'`, relación `transactions_destination_account_owner` y firma de `update_transaction_atomic`).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (28 suites, 396 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Transferencias entre Cuentas, 4×1000 y Exclusión de KPIs)
+Task: Implementado el motor completo de transferencias (`transaction_type = 'transfer'`) en la rama `develop`:
+1. `src/lib/finance/four-per-thousand.ts`:
+   - `calculateFourPerThousand` y `breakdownFourPerThousand` ahora calculan el `0.4%` (`4×1000`) tanto para `expense` como para `transfer` cuando la cuenta origen está gravada.
+2. `src/lib/validations/finance.ts`:
+   - `CreateTransactionSchema` y `UpdateTransactionSchema` aceptan `transaction_type: 'transfer'` y `destination_account_id` obligatorio y distinto de `account_id`, prohibiendo cuotas en transferencias.
+3. `src/features/transactions/actions/transaction-actions.ts`:
+   - `createTransaction`: valida ownership y estado activo de origen y destino (`user_id = user.id`), impide originar transferencias desde `credit_card`, calcula `gmf` si `sourceAccount.has_four_per_thousand === true`, valida `saldo >= amount + gmf`, debita `amount + gmf` en origen y acredita `amount` en destino (con rollback compensatorio si falla el destino).
+   - `updateTransaction`: soporta cambio de origen/destino/monto/tipo y revierte exactamente origen (`amount + gmf` previo) y destino (`amount` previo) en el flujo atómico (`update_transaction_atomic` con `p_destination_account_id` o fallback determinístico).
+   - `deleteTransaction`: restaura `amount + gmf` en origen y revierte `amount` en destino.
+4. Exclusión de KPIs (`src/features/dashboard/components/FinancialCharts.tsx`, `src/app/(dashboard)/page.tsx`, `src/features/transactions/components/TransactionsClientView.tsx`):
+   - Las transferencias excluyen su monto principal de Ingresos y Gastos del período (sumando únicamente el `gmf` en gastos/impuestos cuando aplica).
+5. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (28 suites, 396 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Transferencias entre Cuentas en Formulario, Listado y Detalles)
+Task: Implementada la interfaz completa de transferencias (`transaction_type = 'transfer'`) en la rama `develop`:
+1. `TransactionForm.tsx`:
+   - Añadido tercer botón **Transferir** en Tipo de Movimiento con selector de **Cuenta Destino** (`destination_account_id`) filtrando la cuenta origen para evitar auto-transferencias.
+   - Vista previa en vivo de `4×1000` cuando la cuenta origen está gravada, manteniendo `CopCurrencyInput` sin centavos, pasos de `1.000` y fuente `>= 16px` en móvil.
+2. `TransactionsClientView.tsx`:
+   - Pestaña de filtro **Transferencias** (`typeFilter = 'transfer'`).
+   - Tarjetas/filas con ícono `ArrowLeftRight`, badge `TRANSFERENCIA`, ruta `Origen → Destino`, desglose `Base + 4×1000` si aplica y total sin truncamiento ni scroll horizontal.
+3. `TransactionDetailsDialog.tsx`:
+   - Modal flotante de solo lectura muestra `Transferencia entre cuentas`, ruta `Origen → Destino`, badge `TRANSFERENCIA` y desglose de `4×1000`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (28 suites, 396 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Final: Transferencias entre Cuentas, 4×1000, RLS y KPIs)
+Task: Auditoría conjunta QA + Seguridad sobre transferencias (`transaction_type = 'transfer'`) en la rama `develop`:
+1. **Nueva suite Vitest (`tests/unit/transfer-transactions.test.ts` — 8 pruebas):**
+   - `Bancolombia → Nequi` (exenta de `4×1000`): debita `$200.000` en origen y acredita `$200.000` en destino.
+   - `Nu ahorros → Nequi` (gravada `4×1000`): debita `$200.800` solo en origen (`$200.000 + $800 GMF`) y acredita `$200.000` en destino.
+   - Bloqueos: rechazo de misma cuenta en `CreateTransactionSchema`, rechazo por saldo insuficiente cuando no cubre `monto + 4×1000`, y rechazo anti-IDOR si `destination_account_id` pertenece a otro usuario.
+   - Edición con cambio de cuentas (`updateTransaction`) y eliminación (`deleteTransaction`): reversión exacta de origen (`monto + GMF` previo) y destino (`monto` previo) antes de aplicar el nuevo estado.
+   - No inflación en KPIs: principal de transferencia excluido de Ingresos y Gastos, sumando únicamente el `4×1000` real.
+2. **Auditoría de Seguridad / RLS / `service_role`:**
+   - Escaneo sobre `src/`: `SUPABASE_SERVICE_ROLE_KEY` y `createAdminClient` existen únicamente en `src/lib/supabase/admin.ts` (0 fugas en cliente o acciones).
+   - Ownership en `account_id` y `destination_account_id` garantizado en DB (`transactions_account_owner`, `transactions_destination_account_owner`, `update_transaction_atomic` con `auth.uid()`) y en Server Actions (`eq("user_id", user.id)`).
+3. **Gate Obligatorio (salida `0`):**
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 archivos, 404 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
 ---
 
 # 10. FINAL RELEASE GATE
 
-Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + BUG-007 + Pagos Atómicos de Tarjeta & 1 Cuota)
+Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Transferencias, Multi-Categoría, Deudas Diferidas, Intereses & Pagos 4x1000)
 
 - [x] All implementation agents are COMPLETED.
 - [x] Security Agent AppSec & RLS audit completed (0 `service_role` leaks, strict `auth.uid()` ownership).
-- [x] QA verification checklist is complete with 367 unit tests passing.
+- [x] QA verification checklist is complete with 404 unit tests passing.
 - [x] All required commands return exit code 0 (`tsc`, `lint`, `vitest`, `build`).
 - [x] Final QA verdict is APPROVED.
 
 Final QA Verdict: APPROVED
-All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (367/367 tests), and Next.js production build on branch `develop`.
+All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (404/404 tests), and Next.js production build on branch `develop`.

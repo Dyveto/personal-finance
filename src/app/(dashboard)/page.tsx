@@ -9,7 +9,7 @@ import type {
   CategoryExpenseItem,
 } from "@/features/dashboard/components/FinancialCharts";
 import {
-  projectTransactionInstallments,
+  projectPendingInstallments,
   type ProjectedInstallment,
 } from "@/lib/finance/projections";
 import { WelcomeHubDashboard } from "@/features/dashboard/components/WelcomeHubDashboard";
@@ -66,7 +66,17 @@ export default async function DashboardPage() {
   for (const tx of transactions) {
     const monthKey = tx.transaction_date.slice(0, 7); // YYYY-MM
     const current = monthlyFlowMap.get(monthKey) || { income: 0, expense: 0 };
-    if (tx.transaction_type === "income") {
+    if (tx.is_reimbursement) {
+      monthlyFlowMap.set(monthKey, current);
+      continue;
+    }
+    if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+      const gmf =
+        tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+          ? Number(tx.four_per_thousand_amount)
+          : 0;
+      current.expense += gmf;
+    } else if (tx.transaction_type === "income") {
       current.income += tx.amount;
     } else {
       current.expense += tx.amount;
@@ -86,7 +96,7 @@ export default async function DashboardPage() {
   // 2. Datos para Gráfico de Categorías de Gastos
   const categoryExpenseMap = new Map<string, number>();
   for (const tx of transactions) {
-    if (tx.transaction_type === "expense") {
+    if (tx.transaction_type === "expense" && !tx.is_reimbursement && !tx.is_loan_principal) {
       const catName = categoriesMap.get(tx.category_id) || "Otros Gastos";
       categoryExpenseMap.set(catName, (categoryExpenseMap.get(catName) || 0) + tx.amount);
     }
@@ -103,7 +113,7 @@ export default async function DashboardPage() {
   // 3. Proyección de Compras (1 cuota y diferidas) en Tarjetas de Crédito
   const allProjections: ProjectedInstallment[] = [];
   for (const tx of transactions) {
-    if (tx.transaction_type === "expense") {
+    if (tx.transaction_type === "expense" && !tx.is_reimbursement && !tx.is_loan_principal) {
       const card = accountsMap.get(tx.account_id);
       if (
         card &&
@@ -111,7 +121,7 @@ export default async function DashboardPage() {
         card.closing_day &&
         card.payment_due_day
       ) {
-        const projected = projectTransactionInstallments(tx, {
+        const projected = projectPendingInstallments(tx, {
           id: card.id,
           name: card.name,
           closing_day: card.closing_day,

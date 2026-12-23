@@ -377,7 +377,7 @@ export function CreditCardsClientView({
                       <span>Pago: día {card.payment_due_day || "-"}</span>
                     </div>
 
-                    {/* Cuota de Manejo */}
+                    {/* Cuota de Manejo y Perfil de Intereses */}
                     <div className="flex justify-between items-center text-[11px] pt-1.5 border-t border-slate-100 dark:border-white/[0.05]">
                       <span className="text-slate-500 dark:text-[#94A3B8]">Cuota manejo:</span>
                       <span className="font-semibold text-right">
@@ -398,6 +398,27 @@ export function CreditCardsClientView({
                             {formatMoneyCOP(card.management_fee)}{" "}
                             <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(exenta por uso)</span>
                           </span>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-[11px] pt-1">
+                      <span className="text-slate-500 dark:text-[#94A3B8]">Interés:</span>
+                      <span className="font-semibold text-right">
+                        {card.interest_mode === "fixed_rate" && card.declared_interest_rate ? (
+                          <span className="text-amber-700 dark:text-[#D4AF37]">
+                            {card.declared_interest_rate}% M.V.{" "}
+                            <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(est.)</span>
+                          </span>
+                        ) : card.interest_mode === "variable_ea" && card.declared_interest_rate ? (
+                          <span className="text-amber-700 dark:text-[#D4AF37]">
+                            {card.declared_interest_rate}% E.A.{" "}
+                            <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(est.)</span>
+                          </span>
+                        ) : card.interest_mode === "manual_per_statement" ? (
+                          <span className="text-blue-700 dark:text-blue-400">Extracto real (manual)</span>
+                        ) : (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-medium">Sin interés</span>
                         )}
                       </span>
                     </div>

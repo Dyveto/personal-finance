@@ -1,7 +1,7 @@
 import { listAccounts } from "@/features/accounts/actions/account-actions";
 import { listTransactions } from "@/features/transactions/actions/transaction-actions";
 import { listAllStatements } from "@/features/credit-cards/actions/statement-actions";
-import { projectTransactionInstallments } from "@/lib/finance/projections";
+import { projectPendingInstallments } from "@/lib/finance/projections";
 import { CreditCardsClientView } from "@/features/credit-cards/components/CreditCardsClientView";
 
 export const metadata = {
@@ -34,7 +34,7 @@ export default async function CreditCardsPage() {
   const projections = cardPurchases.flatMap((tx) => {
     const card = creditCards.find((c) => c.id === tx.account_id);
     if (!card || !card.closing_day || !card.payment_due_day) return [];
-    return projectTransactionInstallments(tx, {
+    return projectPendingInstallments(tx, {
       id: card.id,
       name: card.name,
       closing_day: card.closing_day,

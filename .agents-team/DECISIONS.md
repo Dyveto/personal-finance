@@ -184,3 +184,11 @@ New architectural decisions must include:
 - Decision.
 - Consequences.
 - Affected agents.
+
+## ADR-012: Tabla pivote `transaction_categories` para múltiples categorías con compatibilidad hacia atrás (`transactions.category_id`)
+
+- **Date:** 2026-12-23
+- **Status:** ACCEPTED
+- **Context:** Las transacciones necesitaban soportar múltiples categorías manteniendo intactos los reportes, filtros y mutaciones actuales que leen `transactions.category_id`.
+- **Decision:** Se crea la tabla pivote `public.transaction_categories` (`PRIMARY KEY (transaction_id, category_id)`) con FKs compuestas `(user_id, transaction_id)` y `(user_id, category_id)` con `ON DELETE CASCADE`, RLS estricto por `(SELECT auth.uid()) = user_id`, backfill inicial desde `transactions.category_id` y trigger `trg_transactions_sync_primary_category` que sincroniza automáticamente la categoría principal al insertar o modificar `transactions.category_id`.
+- **Affected agents:** DB, Backend, Frontend, QA, Security.

@@ -364,13 +364,31 @@ export function FinancialCharts({
       bucketsMap.set(b.key, { income: 0, expense: 0, label: b.label });
     }
 
+    const getTxFlowImpact = (tx: TransactionRow) => {
+      if (tx.is_reimbursement) {
+        return { income: 0, expense: 0 };
+      }
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        const gmf =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? Number(tx.four_per_thousand_amount)
+            : 0;
+        return { income: 0, expense: gmf };
+      }
+      if (tx.transaction_type === "income") {
+        return { income: tx.amount, expense: 0 };
+      }
+      return { income: 0, expense: tx.amount };
+    };
+
     if (timeFilter === "months") {
       for (const tx of inRangeTransactions) {
         const mKey = tx.transaction_date.slice(0, 7);
         const entry = bucketsMap.get(mKey);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else if (timeFilter === "weeks") {
@@ -382,8 +400,9 @@ export function FinancialCharts({
         if (matchingBucket) {
           const entry = bucketsMap.get(matchingBucket.key);
           if (entry) {
-            if (tx.transaction_type === "income") entry.income += tx.amount;
-            else entry.expense += tx.amount;
+            const impact = getTxFlowImpact(tx);
+            entry.income += impact.income;
+            entry.expense += impact.expense;
           }
         }
       }
@@ -391,8 +410,9 @@ export function FinancialCharts({
       for (const tx of inRangeTransactions) {
         const entry = bucketsMap.get(tx.transaction_date);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else if (timeFilter === "years") {
@@ -400,8 +420,9 @@ export function FinancialCharts({
         const yKey = tx.transaction_date.slice(0, 4);
         const entry = bucketsMap.get(yKey);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else {
@@ -409,8 +430,9 @@ export function FinancialCharts({
       for (const tx of inRangeTransactions) {
         const key = tx.transaction_date;
         const current = bucketsMap.get(key) || { income: 0, expense: 0, label: key };
-        if (tx.transaction_type === "income") current.income += tx.amount;
-        else current.expense += tx.amount;
+        const impact = getTxFlowImpact(tx);
+        current.income += impact.income;
+        current.expense += impact.expense;
         bucketsMap.set(key, current);
       }
     }
@@ -421,16 +443,44 @@ export function FinancialCharts({
       expense: parseFloat(val.expense.toFixed(2)),
     }));
 
-    // 3. Agrupación para Gastos por Categoría con Porcentajes Exactos
+    // 3. Agrupación para Gastos por Categoría sin doble conteo en KPIs globales
     const categoryAggMap = new Map<string, number>();
     let totalExpenseSum = 0;
 
     for (const tx of inRangeTransactions) {
+      if (tx.is_reimbursement) {
+        continue;
+      }
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        // Excluir el principal de transferencias entre cuentas de KPIs de gasto;
+        // sumar únicamente el costo real de impuesto 4x1000 si aplicó.
+        const gmf =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? Number(tx.four_per_thousand_amount)
+            : 0;
+        if (gmf > 0) {
+          totalExpenseSum += gmf;
+          categoryAggMap.set("Impuestos (4x1000)", (categoryAggMap.get("Impuestos (4x1000)") || 0) + gmf);
+        }
+        continue;
+      }
       if (tx.transaction_type === "expense") {
-        const catName = categoriesMap.get(tx.category_id) || "Otros Gastos";
-        const prev = categoryAggMap.get(catName) || 0;
-        categoryAggMap.set(catName, prev + tx.amount);
         totalExpenseSum += tx.amount;
+
+        const hydratedNames =
+          tx.categories && tx.categories.length > 0
+            ? tx.categories.map((c) => c.name).filter(Boolean)
+            : tx.category_ids && tx.category_ids.length > 0
+              ? tx.category_ids.map((cid) => categoriesMap.get(cid) || "Otros Gastos")
+              : [categoriesMap.get(tx.category_id) || "Otros Gastos"];
+
+        const uniqueNames = Array.from(new Set(hydratedNames));
+        const share = uniqueNames.length > 0 ? tx.amount / uniqueNames.length : tx.amount;
+
+        for (const catName of uniqueNames) {
+          const prev = categoryAggMap.get(catName) || 0;
+          categoryAggMap.set(catName, prev + share);
+        }
       }
     }
 
@@ -446,7 +496,9 @@ export function FinancialCharts({
     }));
 
     const totalIncomeSum = inRangeTransactions
-      .filter((t) => t.transaction_type === "income")
+      .filter(
+        (t) => t.transaction_type === "income" && !t.is_reimbursement && !t.is_loan_principal
+      )
       .reduce((sum, t) => sum + t.amount, 0);
 
     return {

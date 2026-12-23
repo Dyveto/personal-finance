@@ -23,6 +23,7 @@ import {
 } from "@/features/accounts/actions/account-actions";
 import type { ActionResult } from "@/types/actions";
 import type { ManagementFeeType } from "@/lib/validations/account";
+import type { CreditCardInterestMode } from "@/types/database.types";
 import { AlertCircle, Loader2 } from "lucide-react";
 
 const AccountFormValidationSchema = z
@@ -50,6 +51,11 @@ const AccountFormValidationSchema = z
       .enum(["fixed_monthly", "only_on_use", "exempt_if_used", "exempt"])
       .optional()
       .or(z.literal("")),
+    interest_mode: z
+      .enum(["none", "fixed_rate", "variable_ea", "manual_per_statement"])
+      .optional()
+      .or(z.literal("")),
+    declared_interest_rate: z.string().optional().or(z.literal("")),
     color: z.string().optional().or(z.literal("")),
   })
   .superRefine((data, ctx) => {
@@ -131,6 +137,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
           ? normalizeCopInitialValue(account.management_fee) || "0"
           : "0",
       management_fee_type: account?.management_fee_type || "exempt",
+      interest_mode: account?.interest_mode || "none",
+      declared_interest_rate:
+        account?.declared_interest_rate !== null && account?.declared_interest_rate !== undefined
+          ? String(account.declared_interest_rate)
+          : "",
       has_four_per_thousand: account?.has_four_per_thousand ?? false,
       color: account?.color || "",
     },
@@ -151,6 +162,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
             ? normalizeCopInitialValue(account.management_fee) || "0"
             : "0",
         management_fee_type: account.management_fee_type || "exempt",
+        interest_mode: account.interest_mode || "none",
+        declared_interest_rate:
+          account.declared_interest_rate !== null && account.declared_interest_rate !== undefined
+            ? String(account.declared_interest_rate)
+            : "",
         has_four_per_thousand: account.has_four_per_thousand ?? false,
         color: account.color || "",
       });
@@ -178,6 +194,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 payment_due_day: parseInt(values.payment_due_day || "5", 10),
                 management_fee: parseFloat(values.management_fee || "0"),
                 management_fee_type: (values.management_fee_type as ManagementFeeType) || "exempt",
+                interest_mode: (values.interest_mode as CreditCardInterestMode) || "none",
+                declared_interest_rate:
+                  values.interest_mode === "fixed_rate" || values.interest_mode === "variable_ea"
+                    ? parseFloat(values.declared_interest_rate || "0") || 0
+                    : null,
                 color: values.color || null,
               }
             : {
@@ -233,6 +254,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 payment_due_day: parseInt(values.payment_due_day || "5", 10),
                 management_fee: parseFloat(values.management_fee || "0"),
                 management_fee_type: (values.management_fee_type as ManagementFeeType) || "exempt",
+                interest_mode: (values.interest_mode as CreditCardInterestMode) || "none",
+                declared_interest_rate:
+                  values.interest_mode === "fixed_rate" || values.interest_mode === "variable_ea"
+                    ? parseFloat(values.declared_interest_rate || "0") || 0
+                    : null,
                 color: values.color || null,
               }
             : {
@@ -509,6 +535,45 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
               </p>
             )}
           </div>
+
+          {/* Perfil de Intereses Configurable por Tarjeta */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+            <div className="space-y-1.5">
+              <Label htmlFor="interest_mode">Perfil de Intereses</Label>
+              <select
+                id="interest_mode"
+                {...register("interest_mode")}
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0B0F19] text-base md:text-xs font-medium text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-amber-500 dark:focus:ring-[#D4AF37]"
+              >
+                <option value="none">Sin interés / 0% (1 cuota o sin tasa)</option>
+                <option value="fixed_rate">Tasa mensual declarada (% M.V.)</option>
+                <option value="variable_ea">Tasa efectiva anual declarada (% E.A.)</option>
+                <option value="manual_per_statement">Ajuste manual al corte (extracto real)</option>
+              </select>
+            </div>
+
+            {(watch("interest_mode") === "fixed_rate" ||
+              watch("interest_mode") === "variable_ea") && (
+              <div className="space-y-1.5">
+                <Label htmlFor="declared_interest_rate">
+                  {watch("interest_mode") === "fixed_rate" ? "Tasa Mensual (% M.V.)" : "Tasa Anual (% E.A.)"}
+                </Label>
+                <Input
+                  id="declared_interest_rate"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="200"
+                  placeholder={watch("interest_mode") === "fixed_rate" ? "Ej. 2.15" : "Ej. 28.50"}
+                  className="text-base md:text-xs"
+                  {...register("declared_interest_rate")}
+                />
+              </div>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            💡 Las tasas configuradas generan una <strong>estimación informativa</strong>; al pagar el corte prevalece el valor del extracto real.
+          </p>
         </div>
       )}
 
