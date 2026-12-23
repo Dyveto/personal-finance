@@ -2528,6 +2528,24 @@ Task: Cierre integral de lote y auditoría de regresión en `develop` (sin merge
    - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
 Handoff status: COMPLETED
 
+### 2026-12-23 - DB AGENT (Sincronización Remota de Migraciones en Supabase `faqflrvvzfqbilwakapn`)
+Task: Verificada paridad, idempotencia, RLS y aplicación remota en `faqflrvvzfqbilwakapn` desde la rama `develop` (sin tocar `main`):
+1. Paridad e idempotencia:
+   - Confirmada paridad exacta entre `supabase/migrations/` y `database/migrations/` (17 archivos `.sql` de `20260330000000` a `20260412000000`).
+   - Confirmado RLS activo con `(SELECT auth.uid()) = user_id` en `transaction_categories`, `loans`, `loan_repayments` y `account_pockets`, y `SET search_path = ''` en funciones `SECURITY DEFINER`.
+2. Aplicación en Supabase remoto (`faqflrvvzfqbilwakapn`):
+   - `npx supabase db push --remote --yes` aplicó exitosamente:
+     - `20260409000000_transaction_categories_pivot.sql`
+     - `20260410000000_transfer_transaction_type.sql`
+     - `20260411000000_loans_reimbursements_and_pockets.sql`
+     - `20260412000000_loan_repayment_interest_tx_link.sql`
+   - `npx supabase migration list --remote` confirmó 17/17 migraciones sincronizadas (`20260330000000`..`20260412000000`), con `NOTIFY pgrst, 'reload schema';` ejecutado.
+3. Tipos y Verificación (salida `0`):
+   - `src/types/database.types.ts` alineado con las tablas, columnas y RPCs (`recalculate_account_balance`, `update_transaction_atomic`, `pay_credit_card_statement_atomic`, `revert_statement_payment_atomic`).
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
