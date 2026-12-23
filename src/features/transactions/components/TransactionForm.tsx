@@ -6,6 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
+import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -41,7 +43,7 @@ const TransactionFormSchema = z
       .string()
       .trim()
       .min(1, "Ingresa un monto")
-      .regex(/^\d+(\.\d{1,2})?$/, "Ingresa un monto válido (ej. 50000 o 2500.50)"),
+      .regex(/^\d+$/, "Ingresa un monto entero en COP sin centavos (ej. 50000)"),
     transaction_type: z.enum(["income", "expense"], {
       message: "Selecciona el tipo de transacción",
     }),
@@ -148,7 +150,11 @@ export function TransactionForm({
       category_id: initialData?.category_id || prefillData?.category_id || "",
       new_category_name: prefillData?.new_category_name || "",
       description: initialData?.description || prefillData?.description || "",
-      amount: initialData?.amount ? initialData.amount.toString() : prefillData?.amount || "",
+      amount: initialData?.amount
+        ? normalizeCopInitialValue(initialData.amount)
+        : prefillData?.amount
+          ? normalizeCopInitialValue(prefillData.amount)
+          : "",
       transaction_type: initialData?.transaction_type || prefillData?.transaction_type || "expense",
       transaction_date: initialData?.transaction_date || prefillData?.transaction_date || todayStr,
       is_installment: initialData?.is_installment ?? prefillData?.is_installment ?? false,
@@ -163,7 +169,7 @@ export function TransactionForm({
       if (prefillData.account_id !== undefined) setValue("account_id", prefillData.account_id);
       if (prefillData.category_id !== undefined) setValue("category_id", prefillData.category_id);
       if (prefillData.description !== undefined) setValue("description", prefillData.description);
-      if (prefillData.amount !== undefined) setValue("amount", prefillData.amount);
+      if (prefillData.amount !== undefined) setValue("amount", normalizeCopInitialValue(prefillData.amount));
       if (prefillData.transaction_type !== undefined) setValue("transaction_type", prefillData.transaction_type);
       if (prefillData.transaction_date !== undefined) setValue("transaction_date", prefillData.transaction_date);
       if (prefillData.notes !== undefined) setValue("notes", prefillData.notes);
@@ -488,13 +494,13 @@ export function TransactionForm({
           <Label htmlFor="amount" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
             Monto (COP)
           </Label>
-          <Input
+          <CopCurrencyInput
             id="amount"
-            type="number"
-            step="0.01"
-            placeholder="Ej. 100000"
-            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs"
-            {...register("amount")}
+            name="amount"
+            value={watch("amount") || ""}
+            onValueChange={(val) => setValue("amount", val, { shouldValidate: true })}
+            min={0}
+            placeholder="100.000"
           />
           {errors.amount && <p className="text-xs text-rose-500">{errors.amount.message}</p>}
         </div>

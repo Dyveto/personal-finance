@@ -148,6 +148,73 @@ export const NonNegativeMoneySchema = z
   .default(0);
 
 /**
+ * Validador estricto para entradas de usuario en COP sin centavos (> 0, entero).
+ */
+export const IntegerCopMoneySchema = z
+  .union([z.number(), z.string().trim()])
+  .transform((val, ctx) => {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "El monto en COP debe ser un entero mayor a 0 (sin centavos)",
+        });
+        return z.NEVER;
+      }
+      return val;
+    }
+
+    const clean = val.replace(/[$ .]/g, "");
+    if (!/^\d+$/.test(clean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El monto en COP no admite centavos ni decimales",
+      });
+      return z.NEVER;
+    }
+
+    const num = parseInt(clean, 10);
+    if (!Number.isFinite(num) || num <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El monto en COP debe ser mayor a 0",
+      });
+      return z.NEVER;
+    }
+
+    return num;
+  });
+
+/**
+ * Validador estricto para saldos o cuotas en COP sin centavos (>= 0, entero).
+ */
+export const NonNegativeIntegerCopMoneySchema = z
+  .union([z.number(), z.string().trim()])
+  .transform((val, ctx) => {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val < 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "El valor en COP debe ser un entero mayor o igual a 0 (sin centavos)",
+        });
+        return z.NEVER;
+      }
+      return val;
+    }
+
+    const clean = val.replace(/[$ .]/g, "");
+    if (!/^\d+$/.test(clean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El valor en COP no admite centavos ni decimales",
+      });
+      return z.NEVER;
+    }
+
+    return parseInt(clean, 10);
+  });
+
+/**
  * Catálogo de modalidades de cobro de cuota de manejo en tarjetas de crédito.
  */
 export const ManagementFeeTypeSchema = z.enum(

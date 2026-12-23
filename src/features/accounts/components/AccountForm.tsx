@@ -6,6 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
+import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -38,7 +40,7 @@ const AccountFormValidationSchema = z
       .string()
       .trim()
       .min(1, "Ingresa un saldo inicial (ej. 0)")
-      .regex(/^\d+(\.\d{1,2})?$/, "Ingresa un monto válido (ej. 150000 o 0)"),
+      .regex(/^\d+$/, "Ingresa un monto entero en COP sin centavos (ej. 150000 o 0)"),
     has_four_per_thousand: z.boolean(),
     credit_limit: z.string().optional().or(z.literal("")),
     closing_day: z.string().optional().or(z.literal("")),
@@ -53,11 +55,11 @@ const AccountFormValidationSchema = z
   .superRefine((data, ctx) => {
     if (data.account_type === "credit_card") {
       // Validar cupo de crédito
-      if (!data.credit_limit || !/^\d+(\.\d{1,2})?$/.test(data.credit_limit) || parseFloat(data.credit_limit) <= 0) {
+      if (!data.credit_limit || !/^\d+$/.test(data.credit_limit) || parseInt(data.credit_limit, 10) <= 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["credit_limit"],
-          message: "El cupo de crédito debe ser un número mayor a 0",
+          message: "El cupo de crédito debe ser un monto entero en COP mayor a 0",
         });
       }
 
@@ -84,12 +86,12 @@ const AccountFormValidationSchema = z
       // Validar cuota de manejo si se ingresa
       if (
         data.management_fee &&
-        (!/^\d+(\.\d{1,2})?$/.test(data.management_fee) || parseFloat(data.management_fee) < 0)
+        (!/^\d+$/.test(data.management_fee) || parseInt(data.management_fee, 10) < 0)
       ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["management_fee"],
-          message: "La cuota de manejo debe ser un valor numérico mayor o igual a 0",
+          message: "La cuota de manejo debe ser un monto entero en COP mayor o igual a 0",
         });
       }
     }
@@ -120,13 +122,13 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
       name: account?.name || "",
       account_type: account?.account_type || "bank",
       institution: account?.institution || "",
-      initial_balance: account ? String(account.current_balance ?? "0") : "0",
-      credit_limit: account?.credit_limit ? String(account.credit_limit) : "",
+      initial_balance: account ? normalizeCopInitialValue(account.current_balance ?? "0") || "0" : "0",
+      credit_limit: account?.credit_limit ? normalizeCopInitialValue(account.credit_limit) : "",
       closing_day: account?.closing_day ? String(account.closing_day) : "15",
       payment_due_day: account?.payment_due_day ? String(account.payment_due_day) : "5",
       management_fee:
         account?.management_fee !== null && account?.management_fee !== undefined
-          ? String(account.management_fee)
+          ? normalizeCopInitialValue(account.management_fee) || "0"
           : "0",
       management_fee_type: account?.management_fee_type || "exempt",
       has_four_per_thousand: account?.has_four_per_thousand ?? false,
@@ -140,13 +142,13 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
         name: account.name,
         account_type: account.account_type,
         institution: account.institution || "",
-        initial_balance: String(account.current_balance ?? "0"),
-        credit_limit: account.credit_limit ? String(account.credit_limit) : "",
+        initial_balance: normalizeCopInitialValue(account.current_balance ?? "0") || "0",
+        credit_limit: account.credit_limit ? normalizeCopInitialValue(account.credit_limit) : "",
         closing_day: account.closing_day ? String(account.closing_day) : "15",
         payment_due_day: account.payment_due_day ? String(account.payment_due_day) : "5",
         management_fee:
           account.management_fee !== null && account.management_fee !== undefined
-            ? String(account.management_fee)
+            ? normalizeCopInitialValue(account.management_fee) || "0"
             : "0",
         management_fee_type: account.management_fee_type || "exempt",
         has_four_per_thousand: account.has_four_per_thousand ?? false,
@@ -356,14 +358,14 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
             ? "Saldo Disponible (COP)"
             : "Saldo Inicial (COP)"}
         </Label>
-        <Input
+        <CopCurrencyInput
           id="initial_balance"
-          type="number"
-          step="0.01"
-          placeholder="0.00"
+          name="initial_balance"
+          value={watch("initial_balance") || ""}
+          onValueChange={(val) => setValue("initial_balance", val || "0", { shouldValidate: true })}
+          min={0}
+          placeholder="0"
           disabled={isEditing && selectedType === "credit_card"}
-          className={isEditing && selectedType === "credit_card" ? "bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-not-allowed" : ""}
-          {...register("initial_balance")}
         />
         {isEditing && selectedType === "credit_card" ? (
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -409,12 +411,13 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
           {/* Cupo de Crédito */}
           <div className="space-y-1.5">
             <Label htmlFor="credit_limit">Cupo Total de Crédito (COP)</Label>
-            <Input
+            <CopCurrencyInput
               id="credit_limit"
-              type="number"
-              step="0.01"
-              placeholder="Ej. 5000000"
-              {...register("credit_limit")}
+              name="credit_limit"
+              value={watch("credit_limit") || ""}
+              onValueChange={(val) => setValue("credit_limit", val, { shouldValidate: true })}
+              min={0}
+              placeholder="5.000.000"
             />
             {errors.credit_limit && (
               <p className="text-xs text-[#F43F5E]">{errors.credit_limit.message}</p>
@@ -458,13 +461,13 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div className="space-y-1.5">
               <Label htmlFor="management_fee">Cuota de Manejo (COP)</Label>
-              <Input
+              <CopCurrencyInput
                 id="management_fee"
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="Ej. 12000 o 0"
-                {...register("management_fee")}
+                name="management_fee"
+                value={watch("management_fee") || ""}
+                onValueChange={(val) => setValue("management_fee", val || "0", { shouldValidate: true })}
+                min={0}
+                placeholder="12.000"
               />
               {errors.management_fee && (
                 <p className="text-xs text-[#F43F5E]">{errors.management_fee.message}</p>

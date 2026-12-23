@@ -13,6 +13,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
+import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
 import {
   Select,
   SelectContent,
@@ -96,7 +98,9 @@ export function PayStatementDialog({
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     eligibleAccounts[0]?.id || ""
   );
-  const [customAmountInput, setCustomAmountInput] = useState<string>(options.minimumPayment);
+  const [customAmountInput, setCustomAmountInput] = useState<string>(
+    normalizeCopInitialValue(options.minimumPayment)
+  );
   const [paymentDate, setPaymentDate] = useState<string>(() => {
     const now = new Date();
     return formatCivilDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
@@ -110,11 +114,11 @@ export function PayStatementDialog({
   // Inicializar o ajustar montos según la modalidad elegida
   useEffect(() => {
     if (paymentType === "minimum") {
-      setCustomAmountInput(options.minimumPayment);
+      setCustomAmountInput(normalizeCopInitialValue(options.minimumPayment));
     } else if (paymentType === "statement_total" || paymentType === "full") {
-      setCustomAmountInput(options.statementTotalPayment);
+      setCustomAmountInput(normalizeCopInitialValue(options.statementTotalPayment));
     } else if (paymentType === "full_debt") {
-      setCustomAmountInput(options.fullDebtPayment);
+      setCustomAmountInput(normalizeCopInitialValue(options.fullDebtPayment));
     }
   }, [paymentType, options.minimumPayment, options.statementTotalPayment, options.fullDebtPayment]);
 
@@ -469,16 +473,14 @@ export function PayStatementDialog({
                     Máx: {formatMoneyCOP(options.maxAllowedPayment)}
                   </span>
                 </div>
-                <Input
+                <CopCurrencyInput
                   id="custom_amount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  max={Number(options.maxAllowedPayment)}
+                  name="custom_amount"
                   value={customAmountInput}
-                  onChange={(e) => setCustomAmountInput(e.target.value)}
-                  placeholder="0.00"
-                  className="text-base md:text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl"
+                  onValueChange={setCustomAmountInput}
+                  min={0}
+                  max={Math.floor(Number(options.maxAllowedPayment || 0))}
+                  placeholder="0"
                   required
                 />
                 {isCustomExceedingDebt && (

@@ -1814,6 +1814,22 @@ Task: Eliminado el auto-zoom al enfocar controles editables en móvil sin bloque
    - `npm run build` -> PASS (14 rutas compiladas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND & BACKEND AGENT (CopCurrencyInput: Miles en Vivo, Sin Centavos y Pasos de 1.000 COP)
+Task: Implementada la entrada monetaria reutilizable en COP sin centavos en todos los formularios de la aplicación (rama `develop`):
+1. Utilidades y Componente Reutilizable:
+   - `src/lib/finance/cop-input.ts`: `normalizeCopInitialValue`, `sanitizeCopIntegerInput`, `formatCopThousands` (puntos de miles `es-CO`), `stepCopAmount` (pasos de `1.000` con límites `min`/`max`).
+   - `src/components/shared/CopCurrencyInput.tsx`: entrada controlada con prefijo `$`, sufijo `COP`, preservación de posición del cursor al formatear, bloqueo de `.`/`,` como centavos, soporte `ArrowUp`/`ArrowDown` y botones de incremento de `1.000` en `1.000`, `inputMode="numeric"` y `text-base md:text-xs` (`>= 16px` en móvil).
+2. Integración en Formularios y Validaciones:
+   - Integrado `CopCurrencyInput` en `TransactionForm.tsx` (`amount`), `AccountForm.tsx` (`initial_balance`, `credit_limit`, `management_fee`) y `PayStatementDialog.tsx` (`custom_amount` con tope `max` = deuda total).
+   - Añadidos `IntegerCopMoneySchema` y `NonNegativeIntegerCopMoneySchema` en `src/lib/validations/finance.ts`.
+3. Pruebas y Gate Obligatorio (código de salida `0`):
+   - Creado `tests/unit/cop-currency-input.test.ts` (9 pruebas unitarias).
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (26 suites, 380 pruebas unitarias).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
 ---
 
 # 10. FINAL RELEASE GATE
