@@ -1800,6 +1800,20 @@ Task: Integrada la cuota de manejo como componente explícito en el extracto al 
    - `npm run build` -> PASS (14 rutas compiladas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (Eliminación de Auto-Zoom Móvil >= 16px y Viewport Accesible)
+Task: Eliminado el auto-zoom al enfocar controles editables en móvil sin bloquear el zoom manual del usuario:
+1. Plan Ejecutado:
+   - Actualizado `viewport` en `src/app/layout.tsx` removiendo `maximumScale: 1` y `userScalable: false` para respetar accesibilidad, manteniendo `width: "device-width"`, `initialScale: 1`, `viewportFit: "cover"`.
+   - Reforzado `src/app/globals.css` (`@media screen and (max-width: 768px)`) cubriendo `input`, `select`, `textarea` y `[role="combobox"]` con `font-size: 16px !important;`.
+   - Actualizado `SelectTrigger` en `src/components/ui/select.tsx` a `text-base md:text-sm` y los campos de `TransactionForm.tsx`, `PayStatementDialog.tsx` y `AccountForm.tsx` a `text-base md:text-xs`.
+   - Actualizado `tests/unit/mobile-viewport-ux.test.ts` validando viewport accesible y `SelectTrigger` >= 16px en móvil.
+2. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 371 pruebas unitarias).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
 ---
 
 # 10. FINAL RELEASE GATE

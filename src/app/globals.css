@@ -124,11 +124,12 @@
     -webkit-touch-callout: default !important;
   }
 
-  /* Prevenir zoom automático forzado en iOS Safari al enfocar inputs o selects con texto < 16px */
+  /* Prevenir zoom automático forzado en iOS/Android al enfocar inputs, selects o textareas (< 16px) */
   @media screen and (max-width: 768px) {
     input,
     select,
-    textarea {
+    textarea,
+    [role="combobox"] {
       font-size: 16px !important;
     }
   }

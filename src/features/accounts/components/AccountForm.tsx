@@ -476,7 +476,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
               <select
                 id="management_fee_type"
                 {...register("management_fee_type")}
-                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0B0F19] text-xs font-medium text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-amber-500 dark:focus:ring-[#D4AF37]"
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0B0F19] text-base md:text-xs font-medium text-slate-900 dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-amber-500 dark:focus:ring-[#D4AF37]"
               >
                 <option value="exempt">Exenta / Sin cuota ($0)</option>
                 <option value="fixed_monthly">Todos los meses (fija, se use o no)</option>

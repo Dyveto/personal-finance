@@ -409,7 +409,7 @@ export function TransactionForm({
           Cuenta de Origen / Pago
         </Label>
         <Select value={selectedAccountId} onValueChange={handleAccountChange}>
-          <SelectTrigger id="account_id" className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs">
+          <SelectTrigger id="account_id" className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs">
             <SelectValue placeholder="Selecciona una cuenta" />
           </SelectTrigger>
           <SelectContent className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC]">
@@ -493,7 +493,7 @@ export function TransactionForm({
             type="number"
             step="0.01"
             placeholder="Ej. 100000"
-            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs"
+            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs"
             {...register("amount")}
           />
           {errors.amount && <p className="text-xs text-rose-500">{errors.amount.message}</p>}
@@ -506,7 +506,7 @@ export function TransactionForm({
           <Input
             id="transaction_date"
             type="date"
-            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs"
+            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs"
             {...register("transaction_date")}
           />
           {errors.transaction_date && (
@@ -589,7 +589,7 @@ export function TransactionForm({
               }
             }}
           >
-            <SelectTrigger id="category_id" className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs">
+            <SelectTrigger id="category_id" className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs">
               <SelectValue placeholder="Selecciona una categoría..." />
             </SelectTrigger>
             <SelectContent className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC]">
@@ -612,7 +612,7 @@ export function TransactionForm({
               <Input
                 placeholder="Nombre de la nueva categoría (ej. Mascotas, Streaming, Gym)"
                 {...register("new_category_name")}
-                className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-xs pr-16"
+                className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base md:text-xs pr-16"
                 autoFocus
               />
               <button
@@ -684,7 +684,7 @@ export function TransactionForm({
                   min="1"
                   max="48"
                   placeholder="Ej. 6"
-                  className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-xs w-32"
+                  className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base md:text-xs w-32"
                   {...register("installment_count")}
                 />
                 {errors.installment_count && (

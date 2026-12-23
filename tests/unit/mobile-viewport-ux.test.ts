@@ -4,12 +4,19 @@ import * as path from "path";
 import { viewport } from "@/app/layout";
 
 describe("Mobile Viewport, UX & Touch Framing Verification", () => {
-  it("enforces stable mobile viewport with no unintended auto-zoom", () => {
+  it("enforces accessible mobile viewport without blocking manual user zoom", () => {
     expect(viewport.width).toBe("device-width");
     expect(viewport.initialScale).toBe(1);
-    expect(viewport.maximumScale).toBe(1);
-    expect(viewport.userScalable).toBe(false);
+    expect(viewport.maximumScale).toBeUndefined();
+    expect(viewport.userScalable).toBeUndefined();
     expect(viewport.viewportFit).toBe("cover");
+  });
+
+  it("ensures SelectTrigger uses >= 16px (text-base) on mobile to prevent auto-zoom", () => {
+    const selectPath = path.resolve(__dirname, "../../src/components/ui/select.tsx");
+    const selectContent = fs.readFileSync(selectPath, "utf-8");
+
+    expect(selectContent).toContain("text-base md:text-sm");
   });
 
   it("configures strict overflow-x and overscroll rules in globals.css", () => {

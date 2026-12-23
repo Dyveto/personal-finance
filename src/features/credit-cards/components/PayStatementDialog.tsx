@@ -478,7 +478,7 @@ export function PayStatementDialog({
                   value={customAmountInput}
                   onChange={(e) => setCustomAmountInput(e.target.value)}
                   placeholder="0.00"
-                  className="text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl"
+                  className="text-base md:text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl"
                   required
                 />
                 {isCustomExceedingDebt && (
@@ -526,7 +526,7 @@ export function PayStatementDialog({
                 value={selectedAccountId}
                 onValueChange={(val) => setSelectedAccountId(val)}
               >
-                <SelectTrigger id="payment_account" className="w-full text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl">
+                <SelectTrigger id="payment_account" className="w-full text-base md:text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl">
                   <SelectValue placeholder="Selecciona una cuenta de débito" />
                 </SelectTrigger>
                 <SelectContent className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC]">
