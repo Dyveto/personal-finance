@@ -896,7 +896,25 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
         }),
       });
 
-      // 2. Update tx (amount changed to 35,000)
+      // 2. Select account (bank with 80,000 current_balance, exempt from 4x1000)
+      const mockSelectAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: validAccountId,
+                account_type: "bank",
+                current_balance: 80000,
+                is_active: true,
+                has_four_per_thousand: false,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // 3. Update tx (amount changed to 35,000)
       const mockUpdateTx = vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
@@ -916,22 +934,6 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
         }),
       });
 
-      // 3. Select account (bank with 80,000 current_balance)
-      const mockSelectAcc = vi.fn().mockReturnValue({
-        eq: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            single: vi.fn().mockResolvedValueOnce({
-              data: {
-                id: validAccountId,
-                account_type: "bank",
-                current_balance: 80000,
-              },
-              error: null,
-            }),
-          }),
-        }),
-      });
-
       // 4. Update account balance (80,000 + 20,000 - 35,000 = 65,000)
       let updatedBalance: number | undefined;
       const mockUpdateAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
@@ -945,8 +947,8 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
 
       mockFrom
         .mockReturnValueOnce({ select: mockSelectTx })
-        .mockReturnValueOnce({ update: mockUpdateTx })
         .mockReturnValueOnce({ select: mockSelectAcc })
+        .mockReturnValueOnce({ update: mockUpdateTx })
         .mockReturnValueOnce({ update: mockUpdateAcc });
 
       const result = await updateTransaction(validTxId, {
@@ -958,6 +960,463 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
         expect(result.data.amount).toBe(35000);
         expect(updatedBalance).toBe(65000);
       }
+    });
+
+    it("should revert full debited amount (including 4x1000) on account A and apply new total on account B when moving an expense", async () => {
+      const accountAId = "11111111-1111-4111-a111-111111111111";
+      const accountBId = "33333333-3333-4333-a333-333333333333";
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      // 1. Existing tx on account A (Nu with 4x1000: 100,000 base + 400 GMF = 100,400)
+      const mockSelectTx = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: validTxId,
+                account_id: accountAId,
+                category_id: "cat-1",
+                description: "Compra",
+                amount: 100400,
+                transaction_type: "expense",
+                transaction_date: "2026-12-23",
+                installment_count: 1,
+                is_installment: false,
+                is_paid: false,
+                four_per_thousand_amount: 400,
+                is_four_per_thousand_applied: true,
+                notes: null,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // 2. Target account B (exempt from 4x1000, initial balance 500,000)
+      const mockSelectTargetAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountBId,
+                account_type: "bank",
+                current_balance: 500000,
+                is_active: true,
+                has_four_per_thousand: false,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // 3. Update tx -> should store base 100,000 with 4x1000 cleared
+      let capturedTxPayload: Record<string, unknown> | undefined;
+      const mockUpdateTx = vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+        capturedTxPayload = payload;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: validTxId,
+                    account_id: accountBId,
+                    amount: payload.amount,
+                    transaction_type: "expense",
+                    is_paid: false,
+                    four_per_thousand_amount: payload.four_per_thousand_amount,
+                    is_four_per_thousand_applied: payload.is_four_per_thousand_applied,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      });
+
+      // 4. Select old account A (current_balance = 199,600)
+      const mockSelectOldAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountAId,
+                account_type: "bank",
+                current_balance: 199600,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // 5. Update old account A (199,600 + 100,400 = 300,000)
+      let oldAccountNewBalance: number | undefined;
+      const mockUpdateOldAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        oldAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      // 6. Update new account B (500,000 - 100,000 = 400,000)
+      let newAccountNewBalance: number | undefined;
+      const mockUpdateNewAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        newAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      mockFrom
+        .mockReturnValueOnce({ select: mockSelectTx })
+        .mockReturnValueOnce({ select: mockSelectTargetAcc })
+        .mockReturnValueOnce({ update: mockUpdateTx })
+        .mockReturnValueOnce({ select: mockSelectOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateNewAcc });
+
+      const result = await updateTransaction(validTxId, {
+        account_id: accountBId,
+      });
+
+      expect(result.success).toBe(true);
+      expect(capturedTxPayload?.amount).toBe(100000);
+      expect(capturedTxPayload?.four_per_thousand_amount).toBeNull();
+      expect(capturedTxPayload?.is_four_per_thousand_applied).toBe(false);
+      expect(oldAccountNewBalance).toBe(300000);
+      expect(newAccountNewBalance).toBe(400000);
+    });
+
+    it("should subtract original income from account A and add new income to account B when moving an income", async () => {
+      const accountAId = "11111111-1111-4111-a111-111111111111";
+      const accountBId = "33333333-3333-4333-a333-333333333333";
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const mockSelectTx = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: validTxId,
+                account_id: accountAId,
+                category_id: "cat-1",
+                description: "Salario",
+                amount: 250000,
+                transaction_type: "income",
+                transaction_date: "2026-12-23",
+                installment_count: 1,
+                is_installment: false,
+                is_paid: false,
+                four_per_thousand_amount: null,
+                is_four_per_thousand_applied: false,
+                notes: null,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      const mockSelectTargetAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountBId,
+                account_type: "bank",
+                current_balance: 100000,
+                is_active: true,
+                has_four_per_thousand: true,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      const mockUpdateTx = vi.fn().mockImplementation((payload: Record<string, unknown>) => ({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({
+                data: {
+                  id: validTxId,
+                  account_id: accountBId,
+                  amount: payload.amount,
+                  transaction_type: "income",
+                  is_paid: false,
+                  four_per_thousand_amount: payload.four_per_thousand_amount,
+                  is_four_per_thousand_applied: payload.is_four_per_thousand_applied,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }));
+
+      const mockSelectOldAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountAId,
+                account_type: "bank",
+                current_balance: 500000,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      let oldAccountNewBalance: number | undefined;
+      const mockUpdateOldAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        oldAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      let newAccountNewBalance: number | undefined;
+      const mockUpdateNewAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        newAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      mockFrom
+        .mockReturnValueOnce({ select: mockSelectTx })
+        .mockReturnValueOnce({ select: mockSelectTargetAcc })
+        .mockReturnValueOnce({ update: mockUpdateTx })
+        .mockReturnValueOnce({ select: mockSelectOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateNewAcc });
+
+      const result = await updateTransaction(validTxId, {
+        account_id: accountBId,
+      });
+
+      expect(result.success).toBe(true);
+      expect(oldAccountNewBalance).toBe(250000); // 500,000 - 250,000
+      expect(newAccountNewBalance).toBe(350000); // 100,000 + 250,000 (ingresos no cobran 4x1000)
+    });
+
+    it("should handle simultaneous account + amount + type changes with exact COP cent precision", async () => {
+      const accountAId = "11111111-1111-4111-a111-111111111111";
+      const accountBId = "33333333-3333-4333-a333-333333333333";
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      // Existing income of 12345.67 on account A
+      const mockSelectTx = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: validTxId,
+                account_id: accountAId,
+                category_id: "cat-1",
+                description: "Reembolso",
+                amount: 12345.67,
+                transaction_type: "income",
+                transaction_date: "2026-12-23",
+                installment_count: 1,
+                is_installment: false,
+                is_paid: false,
+                four_per_thousand_amount: null,
+                is_four_per_thousand_applied: false,
+                notes: null,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // Category validation for new expense type
+      const mockSelectCat = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: { id: "cat-1", category_type: "expense", is_active: true },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // Target account B has 4x1000 active and 100,000.50 balance
+      const mockSelectTargetAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountBId,
+                account_type: "bank",
+                current_balance: 100000.5,
+                is_active: true,
+                has_four_per_thousand: true,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // New expense base: 50,001.25 -> 4x1000 = 200.01 (50001.25 * 0.004 = 200.005 -> ROUND_HALF_UP = 200.01)
+      // Total debited on B = 50,201.26 -> New balance B = 100,000.50 - 50,201.26 = 49,799.24
+      let capturedAmount: number | undefined;
+      let capturedGmf: number | null | undefined;
+      const mockUpdateTx = vi.fn().mockImplementation((payload: { amount: number; four_per_thousand_amount: number | null }) => {
+        capturedAmount = payload.amount;
+        capturedGmf = payload.four_per_thousand_amount;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: validTxId,
+                    account_id: accountBId,
+                    amount: payload.amount,
+                    transaction_type: "expense",
+                    is_paid: false,
+                    four_per_thousand_amount: payload.four_per_thousand_amount,
+                    is_four_per_thousand_applied: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      });
+
+      const mockSelectOldAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: accountAId,
+                account_type: "bank",
+                current_balance: 50000.89,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      let oldAccountNewBalance: number | undefined;
+      const mockUpdateOldAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        oldAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      let newAccountNewBalance: number | undefined;
+      const mockUpdateNewAcc = vi.fn().mockImplementation((payload: { current_balance?: number }) => {
+        newAccountNewBalance = payload.current_balance;
+        return {
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({ error: null }),
+          }),
+        };
+      });
+
+      mockFrom
+        .mockReturnValueOnce({ select: mockSelectTx })
+        .mockReturnValueOnce({ select: mockSelectCat })
+        .mockReturnValueOnce({ select: mockSelectTargetAcc })
+        .mockReturnValueOnce({ update: mockUpdateTx })
+        .mockReturnValueOnce({ select: mockSelectOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateOldAcc })
+        .mockReturnValueOnce({ update: mockUpdateNewAcc });
+
+      const result = await updateTransaction(validTxId, {
+        account_id: accountBId,
+        amount: 50001.25,
+        transaction_type: "expense",
+      });
+
+      expect(result.success).toBe(true);
+      expect(capturedGmf).toBe(200.01);
+      expect(capturedAmount).toBe(50201.26);
+      expect(oldAccountNewBalance).toBe(37655.22); // 50,000.89 - 12,345.67
+      expect(newAccountNewBalance).toBe(49799.24); // 100,000.50 - 50,201.26
+    });
+
+    it("should reject moving a transaction to an account belonging to another user", async () => {
+      const accountAId = "11111111-1111-4111-a111-111111111111";
+      const foreignAccountId = "99999999-9999-4999-a999-999999999999";
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const mockSelectTx = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: {
+                id: validTxId,
+                account_id: accountAId,
+                category_id: "cat-1",
+                description: "Compra",
+                amount: 50000,
+                transaction_type: "expense",
+                transaction_date: "2026-12-23",
+                installment_count: 1,
+                is_installment: false,
+                is_paid: false,
+                four_per_thousand_amount: null,
+                is_four_per_thousand_applied: false,
+                notes: null,
+              },
+              error: null,
+            }),
+          }),
+        }),
+      });
+
+      // RLS/user_id filter returns no account for foreignAccountId
+      const mockSelectForeignAcc = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            single: vi.fn().mockResolvedValueOnce({
+              data: null,
+              error: { message: "Row not found" },
+            }),
+          }),
+        }),
+      });
+
+      mockFrom
+        .mockReturnValueOnce({ select: mockSelectTx })
+        .mockReturnValueOnce({ select: mockSelectForeignAcc });
+
+      const result = await updateTransaction(validTxId, {
+        account_id: foreignAccountId,
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("Target account not found or access denied");
+      }
+      expect(mockFrom).toHaveBeenCalledTimes(2);
     });
   });
 

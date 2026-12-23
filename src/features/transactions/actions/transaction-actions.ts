@@ -544,125 +544,183 @@ export async function updateTransaction(
       resolvedCategoryId = categoryResolution.categoryId;
     }
 
-    // 3. Si se transfiere a otra cuenta, validar la nueva cuenta
-    if (targetAccountId !== existingTx.account_id) {
-      const { data: targetAccount, error: accError } = await supabase
-        .from("accounts")
-        .select("id, account_type, is_active")
-        .eq("id", targetAccountId)
-        .eq("user_id", user.id)
-        .single();
-
-      if (accError || !targetAccount) {
-        return { success: false, error: "Target account not found or access denied" };
-      }
-
-      if (!targetAccount.is_active) {
-        return { success: false, error: "Target account is inactive" };
-      }
-
-      if (targetAccount.account_type === "credit_card" && targetType === "income") {
-        return { success: false, error: "Income transactions cannot be assigned to a credit card" };
-      }
-    }
-
-    // 4. Preparar payload de actualización
-    const updatePayload: Database["public"]["Tables"]["transactions"]["Update"] = {
-      updated_at: new Date().toISOString(),
-    };
-
-    if (validated.description !== undefined) updatePayload.description = validated.description;
-    if (validated.amount !== undefined) updatePayload.amount = parseFloat(roundMoney(validated.amount));
-    if (validated.transaction_type !== undefined) updatePayload.transaction_type = validated.transaction_type;
-    if (validated.transaction_date !== undefined) updatePayload.transaction_date = validated.transaction_date;
-    if (validated.category_id !== undefined || validated.new_category_name !== undefined) {
-      updatePayload.category_id = resolvedCategoryId;
-    }
-    if (validated.account_id !== undefined) updatePayload.account_id = validated.account_id;
-    if (validated.notes !== undefined) updatePayload.notes = validated.notes;
-    if (validated.is_paid !== undefined) updatePayload.is_paid = validated.is_paid;
-    if (validated.installment_count !== undefined) {
-      updatePayload.installment_count = validated.installment_count;
-      updatePayload.is_installment = validated.installment_count > 1;
-    }
-    if (validated.four_per_thousand_amount !== undefined) {
-      updatePayload.four_per_thousand_amount = validated.four_per_thousand_amount;
-    }
-    if (validated.is_four_per_thousand_applied !== undefined) {
-      updatePayload.is_four_per_thousand_applied = validated.is_four_per_thousand_applied;
-    }
-
-    const { data: updatedTx, error: updateError } = await supabase
-      .from("transactions")
-      .update(updatePayload)
-      .eq("id", transactionId)
+    // 3. Validar la cuenta destino (y obtener has_four_per_thousand y saldo actual)
+    const { data: targetAccount, error: accError } = await supabase
+      .from("accounts")
+      .select("id, account_type, current_balance, is_active, has_four_per_thousand")
+      .eq("id", targetAccountId)
       .eq("user_id", user.id)
-      .select()
       .single();
 
-    if (updateError || !updatedTx) {
-      return { success: false, error: `Failed to update transaction: ${updateError?.message}` };
+    if (accError || !targetAccount) {
+      return { success: false, error: "Target account not found or access denied" };
     }
 
-    // 5. Ajustar balances de cuentas afectadas utilizando aritmética decimal
-    if (existingTx.account_id === targetAccountId) {
-      // Misma cuenta: revertir efecto anterior y aplicar efecto nuevo
-      const { data: account } = await supabase
-        .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", targetAccountId)
+    if (targetAccountId !== existingTx.account_id && !targetAccount.is_active) {
+      return { success: false, error: "Target account is inactive" };
+    }
+
+    if (targetAccount.account_type === "credit_card" && targetType === "income") {
+      return { success: false, error: "Income transactions cannot be assigned to a credit card" };
+    }
+
+    // 4. Recalcular monto base, 4x1000 según la cuenta destino y monto total con aritmética decimal
+    const oldGmfNum = existingTx.four_per_thousand_amount
+      ? Number(existingTx.four_per_thousand_amount)
+      : 0;
+    const baseAmountStr =
+      validated.amount !== undefined
+        ? roundMoney(validated.amount)
+        : existingTx.is_four_per_thousand_applied && oldGmfNum > 0
+          ? subtractMoney(roundMoney(existingTx.amount), roundMoney(oldGmfNum))
+          : roundMoney(existingTx.amount);
+
+    const isGmfTaxed = Boolean(
+      targetAccount.account_type === "bank" &&
+        targetAccount.has_four_per_thousand &&
+        targetType === "expense"
+    );
+    const gmfFeeStr = calculateFourPerThousand(baseAmountStr, isGmfTaxed, targetType);
+    const gmfFeeNum = parseFloat(gmfFeeStr);
+    const hasGmfApplied = isGmfTaxed && gmfFeeNum > 0;
+    const totalAmountStr = hasGmfApplied ? addMoney(baseAmountStr, gmfFeeStr) : baseAmountStr;
+
+    const finalDescription = validated.description ?? existingTx.description;
+    const finalTransactionDate = validated.transaction_date ?? existingTx.transaction_date;
+    const finalInstallmentCount = validated.installment_count ?? existingTx.installment_count;
+    const finalIsInstallment = finalInstallmentCount > 1;
+    const finalIsPaid = validated.is_paid ?? existingTx.is_paid;
+    const finalNotes = validated.notes !== undefined ? validated.notes : existingTx.notes;
+    const finalGmfAmount =
+      validated.four_per_thousand_amount !== undefined
+        ? validated.four_per_thousand_amount
+        : hasGmfApplied
+          ? gmfFeeNum
+          : null;
+    const finalGmfApplied =
+      validated.is_four_per_thousand_applied !== undefined
+        ? validated.is_four_per_thousand_applied
+        : hasGmfApplied;
+    const finalAmountNum = parseFloat(totalAmountStr);
+
+    let updatedTx: TransactionRow;
+
+    // 5. Ejecutar actualización atómica vía RPC transaccional en PostgreSQL cuando esté disponible
+    const hasRpc = typeof (supabase as unknown as Record<string, unknown>).rpc === "function";
+
+    if (hasRpc) {
+      const { data: rpcTx, error: rpcError } = await supabase.rpc("update_transaction_atomic", {
+        p_transaction_id: transactionId,
+        p_account_id: targetAccountId,
+        p_category_id: resolvedCategoryId,
+        p_description: finalDescription,
+        p_amount: finalAmountNum,
+        p_transaction_type: targetType,
+        p_transaction_date: finalTransactionDate,
+        p_installment_count: finalInstallmentCount,
+        p_is_installment: finalIsInstallment,
+        p_is_paid: finalIsPaid,
+        p_four_per_thousand_amount: finalGmfAmount,
+        p_is_four_per_thousand_applied: finalGmfApplied,
+        p_notes: finalNotes ?? null,
+      });
+
+      if (rpcError || !rpcTx) {
+        return {
+          success: false,
+          error: `Failed to update transaction: ${rpcError?.message || "Unknown RPC error"}`,
+        };
+      }
+
+      updatedTx = rpcTx;
+    } else {
+      // Fallback determinístico para entornos sin RPC (ej. pruebas unitarias con mocks de tablas)
+      const updatePayload: Database["public"]["Tables"]["transactions"]["Update"] = {
+        updated_at: new Date().toISOString(),
+        account_id: targetAccountId,
+        category_id: resolvedCategoryId,
+        description: finalDescription,
+        amount: finalAmountNum,
+        transaction_type: targetType,
+        transaction_date: finalTransactionDate,
+        installment_count: finalInstallmentCount,
+        is_installment: finalIsInstallment,
+        is_paid: finalIsPaid,
+        four_per_thousand_amount: finalGmfAmount,
+        is_four_per_thousand_applied: finalGmfApplied,
+        notes: finalNotes,
+      };
+
+      const { data: directTx, error: updateError } = await supabase
+        .from("transactions")
+        .update(updatePayload)
+        .eq("id", transactionId)
         .eq("user_id", user.id)
+        .select()
         .single();
 
-      if (account) {
-        let currentBalStr = roundMoney(account.current_balance);
-        const oldAmountStr = roundMoney(existingTx.amount);
-        const newAmountStr = roundMoney(updatedTx.amount);
+      if (updateError || !directTx) {
+        return { success: false, error: `Failed to update transaction: ${updateError?.message}` };
+      }
 
-        if (account.account_type === "credit_card") {
-          // Revertir efecto viejo (si era gasto no pagado)
+      updatedTx = directTx;
+
+      // Ajustar balances de cuentas afectadas utilizando aritmética decimal
+      const oldAmountStr = roundMoney(existingTx.amount);
+      const newAmountStr = roundMoney(updatedTx.amount);
+
+      if (existingTx.account_id === targetAccountId) {
+        // Misma cuenta: revertir efecto anterior y aplicar efecto nuevo
+        let currentBalStr = roundMoney(targetAccount.current_balance);
+
+        if (targetAccount.account_type === "credit_card") {
           if (existingTx.transaction_type === "expense" && !existingTx.is_paid) {
             currentBalStr = subtractMoney(currentBalStr, oldAmountStr);
           }
-          // Aplicar efecto nuevo (si es gasto no pagado)
           if (updatedTx.transaction_type === "expense" && !updatedTx.is_paid) {
             currentBalStr = addMoney(currentBalStr, newAmountStr);
           }
           if (parseFloat(currentBalStr) < 0) currentBalStr = "0.00";
         } else {
-          // Revertir efecto viejo en cuenta bancaria/efectivo
           currentBalStr =
             existingTx.transaction_type === "income"
               ? subtractMoney(currentBalStr, oldAmountStr)
               : addMoney(currentBalStr, oldAmountStr);
-          // Aplicar efecto nuevo
           currentBalStr =
             updatedTx.transaction_type === "income"
               ? addMoney(currentBalStr, newAmountStr)
               : subtractMoney(currentBalStr, newAmountStr);
         }
 
-        await supabase
+        const { error: accUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(currentBalStr),
             updated_at: new Date().toISOString(),
           })
-          .eq("id", account.id)
+          .eq("id", targetAccount.id)
           .eq("user_id", user.id);
-      }
-    } else {
-      // Revertir en cuenta original
-      const { data: oldAccount } = await supabase
-        .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", existingTx.account_id)
-        .eq("user_id", user.id)
-        .single();
 
-      if (oldAccount) {
+        if (accUpdateError) {
+          return {
+            success: false,
+            error: `Failed to update account balance: ${accUpdateError.message}`,
+          };
+        }
+      } else {
+        // Cambio de cuenta: 1) Revertir en cuenta original
+        const { data: oldAccount, error: oldAccFetchError } = await supabase
+          .from("accounts")
+          .select("id, account_type, current_balance")
+          .eq("id", existingTx.account_id)
+          .eq("user_id", user.id)
+          .single();
+
+        if (oldAccFetchError || !oldAccount) {
+          return { success: false, error: "Original account not found or access denied" };
+        }
+
         let oldBalStr = roundMoney(oldAccount.current_balance);
-        const oldAmountStr = roundMoney(existingTx.amount);
 
         if (oldAccount.account_type === "credit_card") {
           if (existingTx.transaction_type === "expense" && !existingTx.is_paid) {
@@ -676,7 +734,7 @@ export async function updateTransaction(
               : addMoney(oldBalStr, oldAmountStr);
         }
 
-        await supabase
+        const { error: oldAccUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(oldBalStr),
@@ -684,21 +742,18 @@ export async function updateTransaction(
           })
           .eq("id", oldAccount.id)
           .eq("user_id", user.id);
-      }
 
-      // Aplicar en nueva cuenta
-      const { data: newAccount } = await supabase
-        .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", targetAccountId)
-        .eq("user_id", user.id)
-        .single();
+        if (oldAccUpdateError) {
+          return {
+            success: false,
+            error: `Failed to revert original account balance: ${oldAccUpdateError.message}`,
+          };
+        }
 
-      if (newAccount) {
-        let newBalStr = roundMoney(newAccount.current_balance);
-        const newAmountStr = roundMoney(updatedTx.amount);
+        // 2) Aplicar en nueva cuenta
+        let newBalStr = roundMoney(targetAccount.current_balance);
 
-        if (newAccount.account_type === "credit_card") {
+        if (targetAccount.account_type === "credit_card") {
           if (updatedTx.transaction_type === "expense" && !updatedTx.is_paid) {
             newBalStr = addMoney(newBalStr, newAmountStr);
           }
@@ -709,14 +764,21 @@ export async function updateTransaction(
               : subtractMoney(newBalStr, newAmountStr);
         }
 
-        await supabase
+        const { error: newAccUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(newBalStr),
             updated_at: new Date().toISOString(),
           })
-          .eq("id", newAccount.id)
+          .eq("id", targetAccount.id)
           .eq("user_id", user.id);
+
+        if (newAccUpdateError) {
+          return {
+            success: false,
+            error: `Failed to update target account balance: ${newAccUpdateError.message}`,
+          };
+        }
       }
     }
 

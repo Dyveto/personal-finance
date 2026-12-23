@@ -341,6 +341,24 @@ export interface Database {
         }
         Returns: number | null
       }
+      update_transaction_atomic: {
+        Args: {
+          p_transaction_id: string
+          p_account_id: string
+          p_category_id: string | null
+          p_description: string
+          p_amount: number
+          p_transaction_type: 'income' | 'expense'
+          p_transaction_date: string
+          p_installment_count: number
+          p_is_installment: boolean
+          p_is_paid: boolean
+          p_four_per_thousand_amount: number | null
+          p_is_four_per_thousand_applied: boolean
+          p_notes: string | null
+        }
+        Returns: Database["public"]["Tables"]["transactions"]["Row"]
+      }
     }
     Enums: {
       [_ in never]: never
