@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import {
   CreateLoanSchema,
   RecordLoanRepaymentSchema,
+  UuidParamSchema,
   type CreateLoanInput,
   type RecordLoanRepaymentInput,
 } from "@/lib/validations/finance";
@@ -367,6 +368,7 @@ export async function recordLoanRepayment(
     }
 
     let linkedTxId: string | null = null;
+    let interestTxId: string | null = null;
 
     // 4a. Registrar capital recuperado (is_loan_principal = true => NO cuenta como ingreso real)
     if (incomeCatId && compareMoney(principalPaidStr, "0.00") > 0) {
@@ -411,6 +413,8 @@ export async function recordLoanRepayment(
         .single();
       if (!linkedTxId) {
         linkedTxId = intTx?.id ?? null;
+      } else {
+        interestTxId = intTx?.id ?? null;
       }
     }
 
@@ -438,6 +442,7 @@ export async function recordLoanRepayment(
         total_paid: parseFloat(totalPaidStr),
         payment_date: validated.payment_date,
         transaction_id: linkedTxId,
+        ...(interestTxId ? { interest_transaction_id: interestTxId } : {}),
         notes: validated.notes ?? null,
       })
       .select()
@@ -471,6 +476,250 @@ export async function recordLoanRepayment(
     return {
       success: false,
       error: err instanceof Error ? err.message : "Error inesperado al registrar abono",
+    };
+  }
+}
+
+/**
+ * Revierte un abono de préstamo: elimina las transacciones vinculadas, descuenta el monto
+ * acreditado en la cuenta destino y recalcula el estado del préstamo.
+ */
+export async function revertLoanRepayment(
+  repaymentId: string
+): Promise<ActionResult<{ loanId: string; updatedStatus: LoanStatus }>> {
+  try {
+    const supabase = createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return { success: false, error: "Unauthorized: User is not authenticated" };
+    }
+
+    const uuidCheck = UuidParamSchema.safeParse(repaymentId);
+    if (!uuidCheck.success) {
+      return { success: false, error: "ID de abono inválido" };
+    }
+
+    const { data: repayment, error: repErr } = await supabase
+      .from("loan_repayments")
+      .select("*")
+      .eq("id", repaymentId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (repErr || !repayment) {
+      return { success: false, error: "Abono no encontrado o acceso denegado" };
+    }
+
+    const { data: loan, error: loanErr } = await supabase
+      .from("loans")
+      .select("*")
+      .eq("id", repayment.loan_id)
+      .eq("user_id", user.id)
+      .single();
+
+    if (loanErr || !loan) {
+      return { success: false, error: "Préstamo asociado no encontrado o acceso denegado" };
+    }
+
+    const { data: destAcc } = await supabase
+      .from("accounts")
+      .select("id, current_balance")
+      .eq("id", repayment.account_id)
+      .eq("user_id", user.id)
+      .single();
+
+    // 1. Eliminar registro de abono
+    const { error: delRepErr } = await supabase
+      .from("loan_repayments")
+      .delete()
+      .eq("id", repayment.id)
+      .eq("user_id", user.id);
+
+    if (delRepErr) {
+      return { success: false, error: `Error revirtiendo abono: ${delRepErr.message}` };
+    }
+
+    // 2. Eliminar transacciones vinculadas (capital e interés)
+    if (repayment.transaction_id) {
+      await supabase
+        .from("transactions")
+        .delete()
+        .eq("id", repayment.transaction_id)
+        .eq("user_id", user.id);
+    }
+    if (repayment.interest_transaction_id) {
+      await supabase
+        .from("transactions")
+        .delete()
+        .eq("id", repayment.interest_transaction_id)
+        .eq("user_id", user.id);
+    }
+
+    // 3. Revertir saldo acreditado en la cuenta destino
+    if (destAcc) {
+      const revertedBal = subtractMoney(
+        roundMoney(destAcc.current_balance),
+        roundMoney(repayment.total_paid)
+      );
+      await supabase
+        .from("accounts")
+        .update({ current_balance: parseFloat(revertedBal) })
+        .eq("id", destAcc.id)
+        .eq("user_id", user.id);
+    }
+
+    // 4. Recalcular estado del préstamo según abonos restantes
+    const { data: remainingReps } = await supabase
+      .from("loan_repayments")
+      .select("principal_paid")
+      .eq("loan_id", loan.id)
+      .eq("user_id", user.id);
+
+    let paidPrincipal = "0.00";
+    for (const r of remainingReps || []) {
+      paidPrincipal = addMoney(paidPrincipal, roundMoney(r.principal_paid));
+    }
+
+    const updatedStatus: LoanStatus =
+      compareMoney(paidPrincipal, "0.00") <= 0
+        ? "active"
+        : compareMoney(paidPrincipal, roundMoney(loan.principal_amount)) >= 0
+          ? "paid"
+          : "partially_paid";
+
+    await supabase
+      .from("loans")
+      .update({ status: updatedStatus })
+      .eq("id", loan.id)
+      .eq("user_id", user.id);
+
+    try {
+      revalidatePath("/accounts");
+      revalidatePath("/transactions");
+      revalidatePath("/dashboard");
+      revalidatePath("/");
+    } catch {
+      // ignore in unit tests
+    }
+
+    return { success: true, data: { loanId: loan.id, updatedStatus } };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Error inesperado al revertir abono",
+    };
+  }
+}
+
+/**
+ * Elimina y revierte un préstamo sin abonos activos: restaura el desembolso (+ 4x1000 si aplicó)
+ * en la cuenta origen y elimina la transacción de desembolso asociada.
+ */
+export async function deleteLoan(loanId: string): Promise<ActionResult<{ id: string }>> {
+  try {
+    const supabase = createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return { success: false, error: "Unauthorized: User is not authenticated" };
+    }
+
+    const uuidCheck = UuidParamSchema.safeParse(loanId);
+    if (!uuidCheck.success) {
+      return { success: false, error: "ID de préstamo inválido" };
+    }
+
+    const { data: loan, error: loanErr } = await supabase
+      .from("loans")
+      .select("*")
+      .eq("id", loanId)
+      .eq("user_id", user.id)
+      .single();
+
+    if (loanErr || !loan) {
+      return { success: false, error: "Préstamo no encontrado o acceso denegado" };
+    }
+
+    const { data: existingReps } = await supabase
+      .from("loan_repayments")
+      .select("id")
+      .eq("loan_id", loan.id)
+      .eq("user_id", user.id);
+
+    if (existingReps && existingReps.length > 0) {
+      return {
+        success: false,
+        error: "Revierte primero los abonos registrados antes de eliminar este préstamo.",
+      };
+    }
+
+    let amountToRestoreStr = roundMoney(loan.principal_amount);
+    if (loan.disbursement_transaction_id) {
+      const { data: disbTx } = await supabase
+        .from("transactions")
+        .select("id, amount")
+        .eq("id", loan.disbursement_transaction_id)
+        .eq("user_id", user.id)
+        .single();
+
+      if (disbTx && disbTx.amount) {
+        amountToRestoreStr = roundMoney(disbTx.amount);
+      }
+
+      await supabase
+        .from("transactions")
+        .delete()
+        .eq("id", loan.disbursement_transaction_id)
+        .eq("user_id", user.id);
+    }
+
+    const { data: originAcc } = await supabase
+      .from("accounts")
+      .select("id, current_balance")
+      .eq("id", loan.account_id)
+      .eq("user_id", user.id)
+      .single();
+
+    if (originAcc) {
+      const restoredBal = addMoney(roundMoney(originAcc.current_balance), amountToRestoreStr);
+      await supabase
+        .from("accounts")
+        .update({ current_balance: parseFloat(restoredBal) })
+        .eq("id", originAcc.id)
+        .eq("user_id", user.id);
+    }
+
+    const { error: delLoanErr } = await supabase
+      .from("loans")
+      .delete()
+      .eq("id", loan.id)
+      .eq("user_id", user.id);
+
+    if (delLoanErr) {
+      return { success: false, error: `Error eliminando préstamo: ${delLoanErr.message}` };
+    }
+
+    try {
+      revalidatePath("/accounts");
+      revalidatePath("/transactions");
+      revalidatePath("/dashboard");
+      revalidatePath("/");
+    } catch {
+      // ignore in unit tests
+    }
+
+    return { success: true, data: { id: loan.id } };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Error inesperado al eliminar préstamo",
     };
   }
 }

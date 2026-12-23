@@ -1,12 +1,14 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import {
   Briefcase,
   CalendarDays,
   HandCoins,
   PiggyBank,
   Trophy,
+  Wallet,
 } from "lucide-react";
 import { formatMoneyCOP } from "@/lib/finance/money";
 import type { DashboardFinancialMetrics } from "@/lib/finance/loans-and-metrics";
@@ -14,6 +16,11 @@ import { Button } from "@/components/ui/button";
 
 interface DashboardMetricsSummaryProps {
   metrics: DashboardFinancialMetrics;
+  pocketsSummary?: {
+    totalAllocated: string;
+    freeAvailable: string;
+    activePocketsCount: number;
+  };
   onOpenLoans?: () => void;
 }
 
@@ -22,6 +29,7 @@ interface DashboardMetricsSummaryProps {
  */
 export function DashboardMetricsSummary({
   metrics,
+  pocketsSummary,
   onOpenLoans,
 }: DashboardMetricsSummaryProps) {
   const leftoverNum = parseFloat(metrics.leftoverAmount);
@@ -184,6 +192,35 @@ export function DashboardMetricsSummary({
           </div>
         </div>
       </div>
+
+      {/* Resumen compacto de Bolsillos (sin inflar patrimonio) */}
+      {pocketsSummary && (
+        <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#131B2E] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center flex-shrink-0">
+              <Wallet className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+                Bolsillos en Cuentas ({pocketsSummary.activePocketsCount} activos)
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+                Apartado: <span className="font-semibold text-amber-600 dark:text-[#D4AF37]">{formatMoneyCOP(pocketsSummary.totalAllocated)}</span> · Disponible libre: <span className="font-semibold text-[#10B981]">{formatMoneyCOP(pocketsSummary.freeAvailable)}</span>
+              </p>
+            </div>
+          </div>
+          <Link href="/accounts">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-xs rounded-xl border-slate-200 dark:border-white/[0.1]"
+            >
+              Gestionar bolsillos
+            </Button>
+          </Link>
+        </div>
+      )}
     </section>
   );
 }

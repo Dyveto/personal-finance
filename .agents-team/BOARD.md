@@ -1948,6 +1948,69 @@ Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones n
    - `npm run test:run` -> PASS (29 suites, 404 pruebas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
 ### 2026-12-23 - DB AGENT (Tipo de Transacción `transfer` — Transferencias entre Cuentas)
 Task: Diseñada e implementada la migración idempotente para soportar `transaction_type = 'transfer'` y `destination_account_id` en la rama `develop`:
 1. Plan ejecutado:
@@ -2101,6 +2164,69 @@ Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones n
    - `npm run test:run` -> PASS (29 suites, 404 pruebas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
 ### 2026-12-23 - DB AGENT (Tipo de Transacción `transfer` — Transferencias entre Cuentas)
 Task: Diseñada e implementada la migración idempotente para soportar `transaction_type = 'transfer'` y `destination_account_id` en la rama `develop`:
 1. Plan ejecutado:
@@ -2204,17 +2330,213 @@ Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones n
    - `npm run test:run` -> PASS (29 suites, 404 pruebas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Préstamos, Bolsillos y Métricas Sobrias en Dashboard)
+Task: Implementada la interfaz de préstamos, bolsillos, devoluciones no-ingreso y métricas sobrias en la rama `develop`:
+1. Dashboard (`DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx`, `src/app/(dashboard)/page.tsx`):
+   - Tarjetas sobrias con íconos del sistema (`lucide-react`) para promedio diario, **"Te quedó"** (`%` y `COP`), récords del período (gasto más grande, día más caro, días sin gastar, gasto promedio), **"Te deben"** (con acceso directo al modal de préstamos) y gastos de trabajo reembolsables, omitiendo hábito de registro y consejos genéricos.
+2. Bolsillos por cuenta (`AccountPocketsDialog.tsx`, `AccountsClientView.tsx`, `src/app/(dashboard)/accounts/page.tsx`):
+   - Desglose de **Disponible libre** vs **Apartado en bolsillos** dentro de cada cuenta bancaria/efectivo sin duplicar el patrimonio total, más modal para crear, ajustar y liberar bolsillos (`CopCurrencyInput` sin centavos).
+3. Préstamos, Devoluciones y Parser (`LoansDialog.tsx`, `TransactionForm.tsx`, `src/lib/sms-transaction-parser.ts`):
+   - Flujo completo de préstamos con `%` de interés opcional (`none`, `simple`, `fixed`) y abonos separando capital (`no-ingreso`) vs. interés (`ingreso real`).
+   - Checkbox `Devolución / gasto de trabajo reembolsable` (`is_reimbursement`) en `TransactionForm.tsx`.
+   - Base extensible para comprobantes de texto (`Nequi`, `BBVA`, `Davivienda` / `DaviPlata`) en `sms-transaction-parser.ts`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Préstamos por Cobrar, Devoluciones No-Ingreso y Bolsillos por Cuenta)
+Task: Diseñada e implementada la migración idempotente para `loans`, `loan_repayments`, `account_pockets` y marcas de devolución/capital en `transactions` en la rama `develop`:
+1. Plan ejecutado:
+   - Auditoría de `public.accounts`, `public.transactions` y `src/types/database.types.ts`.
+   - Creación de `supabase/migrations/20260411000000_loans_reimbursements_and_pockets.sql` y espejo en `database/migrations/20260411000000_loans_reimbursements_and_pockets.sql`.
+2. Esquema, Integridad y RLS:
+   - `public.transactions`: añadidas columnas `is_reimbursement BOOLEAN NOT NULL DEFAULT FALSE` e `is_loan_principal BOOLEAN NOT NULL DEFAULT FALSE` con índices parciales.
+   - `public.loans`: `borrower_name`, `principal_amount NUMERIC(12,2) > 0`, `interest_rate NUMERIC(7,4) [0..200]`, `interest_mode IN ('none','simple','fixed')`, `total_installments >= 1`, `due_date`, `status`, `disbursement_transaction_id` y FK compuesta `loans_account_owner (user_id, account_id)`.
+   - `public.loan_repayments`: `principal_paid`, `interest_paid`, `total_paid` (`CHECK total_paid = principal_paid + interest_paid > 0`), `payment_date`, `transaction_id`, y FKs compuestas `loan_repayments_loan_owner` y `loan_repayments_account_owner`.
+   - `public.account_pockets`: `account_id`, `name`, `target_amount`, `allocated_amount NUMERIC(12,2) >= 0`, `is_archived`, FK compuesta `account_pockets_account_owner (ON DELETE CASCADE)` y trigger `trg_validate_account_pocket_allocation` (`SECURITY DEFINER`, `SET search_path = ''`) que impide exceder el saldo de la cuenta y bloquea bolsillos en `credit_card`.
+   - RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id` y `WITH CHECK`) habilitado en `loans`, `loan_repayments` y `account_pockets`.
+3. Tipos y Verificación:
+   - Actualizado `src/types/database.types.ts` con `loans`, `loan_repayments`, `account_pockets`, `is_reimbursement`, `is_loan_principal` y tipos exportados (`LoanRow`, `LoanRepaymentRow`, `AccountPocketRow`, etc.).
+   - `npx tsc --noEmit`, `npm run lint` y `npm run test:run` (29 suites, 404 pruebas) -> PASS (código `0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor de Préstamos, Devoluciones, Bolsillos y Métricas del Dashboard)
+Task: Implementados el motor de préstamos por cobrar, bolsillos, devoluciones no-ingreso y métricas del Dashboard en `develop`:
+1. Dominio financiero (`src/lib/finance/loans-and-metrics.ts`):
+   - `calculateLoanInterestEstimate` (`none`, `simple`, `fixed`) y `splitLoanRepayment` (separa capital no-ingreso vs. interés como ingreso real con `Decimal.js`).
+   - `calculateDashboardFinancialMetrics`: promedio diario (`dailyAverageExpense`), "Te quedó" (`leftoverAmount` y `leftoverPercent`), récords del período (`largestExpense`, `mostExpensiveDay`, `zeroSpendDaysCount`, `averageExpensePerTx`), resumen "Te deben" (`totalReceivablePrincipal`, `activeLoansCount`) y desglose de gastos de trabajo/reembolsables (`reimbursableExpensesTotal`, `reimbursementsRecoveredTotal`, `pendingReimbursement`).
+2. Server Actions & Zod (`src/lib/validations/finance.ts`, `src/features/loans/actions/loan-actions.ts`, `src/features/accounts/actions/pocket-actions.ts`):
+   - `createLoan` (desembolso + `4×1000` si aplica, marcado `is_loan_principal: true` para no contar como gasto real), `recordLoanRepayment` (capital `is_loan_principal: true` vs. interés como ingreso real, actualizando estado del préstamo) y `listLoans`.
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket` con validación de saldo libre disponible sin inflar patrimonio.
+   - `transaction-actions.ts`, `FinancialCharts.tsx`, `page.tsx` y `TransactionsClientView.tsx` excluyen `is_reimbursement` e `is_loan_principal` de ingresos/gastos reales (conservando solo el `4×1000` real si aplica).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (29 suites, 404 pruebas).
+Handoff status: COMPLETED
+
 ---
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Final: Préstamos, Devoluciones, Bolsillos y Métricas)
+Task: Auditoría conjunta QA + Seguridad sobre `loans`, `loan_repayments`, `account_pockets` y métricas en la rama `develop`:
+1. **Nueva suite Vitest (`tests/unit/loans-pockets-and-metrics.test.ts` — 7 pruebas):**
+   - Préstamo de `$2.000.000` + devolución de `$2.000.000` en el mismo mes (`is_loan_principal: true`) + salario `$2.000.000` mantienen `totalRealIncome = $2.000.000,00` (NO `$4.000.000,00`) y `totalRealExpense = $0,00`, además de excluir gastos/devoluciones reembolsables (`is_reimbursement: true`).
+   - Cobro con `%` de interés (`recordLoanRepayment`, `calculateLoanInterestEstimate`, `splitLoanRepayment`): separa abono a capital (`is_loan_principal: true`, no-ingreso) e interés cobrado (`is_loan_principal: false`, ingreso real).
+   - Bolsillos (`createAccountPocket`): valida saldo libre disponible y nunca modifica `accounts.current_balance`.
+   - Seguridad / Anti-IDOR / RLS: `createLoan` y `updateAccountPocket` validan sesión y `.eq("user_id", user.id)`, rechazando cuentas o bolsillos de otro usuario.
+2. **Gate Obligatorio (salida `0`):**
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (30 archivos, 411 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Ítem 1 de 5 — Dashboard: Promedio Diario y "Te quedó" Reactivos al Período)
+Task: Conectadas las tarjetas de **Promedio diario** y **"Te quedó"** (`%` y `COP`) al filtro de período activo en `develop`:
+1. `src/features/dashboard/components/FinancialCharts.tsx` & `src/lib/finance/loans-and-metrics.ts`:
+   - `activePeriodMetrics` usa `calculateDashboardFinancialMetrics` sobre `timeWindow.startDateLimit`..`timeWindow.endDateLimit` (excluyendo `transfer`, `is_reimbursement` e `is_loan_principal`, conservando el `4×1000` real cuando aplica).
+   - Renderizado de 2 tarjetas sobrias (`CalendarDays` y `PiggyBank`, sin emojis, con tema día/noche y sin desborde móvil) que muestran **Promedio diario** y **Te quedó (`%` y `COP`)** sincronizados con `periodSummary.label`.
+2. Pruebas (`tests/unit/dashboard-daily-leftover.test.ts` — 3 pruebas):
+   - Cálculo de promedio diario y "Te quedó" excluyendo transferencias (manteniendo `4×1000`).
+   - Casos borde: ingresos en `0` (sin `NaN` ni división por cero) y gastos mayores a ingresos (porcentaje negativo exacto).
+3. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (31 archivos, 414 pruebas).
+   - `npm run build` -> PASS (Next.js 14.2.35 exitoso).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Ítem 2 de 5 — Dashboard: Récords del Período)
+Task: Implementados los **Récords del período** reactivos al filtro activo en `develop`:
+1. `src/lib/finance/loans-and-metrics.ts`:
+   - `calculateDashboardFinancialMetrics` calcula `largestExpense`, `mostExpensiveDay` (desempate determinístico por fecha más reciente en `America/Bogota`), `zeroSpendDaysCount` (acotado a los días transcurridos hasta `referenceDate` en `America/Bogota`) y `averageExpensePerTx`, excluyendo `transfer`, `is_reimbursement` e `is_loan_principal`.
+2. `src/features/dashboard/components/FinancialCharts.tsx`:
+   - Bloque sobrio **Récords del período** (`Trophy`, sin emojis, contraste día/noche y sin desborde horizontal en móvil) con estado vacío limpio cuando no hay gastos reales en el período.
+3. Pruebas (`tests/unit/dashboard-records.test.ts` — 3 pruebas):
+   - Cubre los 4 récords, estado vacío sin división por cero, empates de día y exclusión de transferencias/reembolsos/préstamos.
+4. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (32 archivos, 417 pruebas).
+   - `npm run build` -> PASS (Next.js 14.2.35 exitoso).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Ítem 3 de 5 — Dashboard: Gastos de Trabajo / Reembolsables)
+Task: Completada la integración de **Gastos de trabajo / reembolsables** en Dashboard, transacciones y detalles en `develop`:
+1. `src/lib/finance/loans-and-metrics.ts`:
+   - `reimbursementsSummary` ahora incluye `leftoverAfterPendingWork` (`leftoverAmount - pendingReimbursement`) para mostrar la separación frente al ingreso neto del período sin alterar saldos reales ni inflar ingresos/gastos reales.
+2. `src/features/dashboard/components/FinancialCharts.tsx`:
+   - Bloque reactivo **Gastos de trabajo / reembolsables** (`Briefcase`, sin emojis) mostrando gastos de trabajo, reembolsado (no-ingreso), pendiente por reembolsar y disponible neto tras trabajo.
+3. `src/features/transactions/components/TransactionsClientView.tsx` & `TransactionDetailsDialog.tsx`:
+   - Badge `REEMBOLSABLE` en tarjetas/filas y `Reembolsable / Trabajo` en el modal flotante de detalles (solo lectura).
+4. Pruebas (`tests/unit/dashboard-work-reimbursements.test.ts` — 2 pruebas):
+   - Cubre gastos de trabajo, reembolsos sin inflar ingresos, separación frente al ingreso neto y exclusión de `transfer`/`is_loan_principal`.
+5. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (33 archivos, 419 pruebas).
+   - `npm run build` -> PASS (Next.js 14.2.35 exitoso).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB, BACKEND & FRONTEND AGENTS (Ítem 4 de 5 — Dashboard: "Te deben" y Motor de Préstamos / Devoluciones con Reversión Atómica)
+Task: Completado el módulo integral de préstamos por cobrar y devoluciones con reversión atómica en `develop`:
+1. Esquema (`20260412000000_loan_repayment_interest_tx_link.sql` en `supabase/migrations/` y `database/migrations/`, y `src/types/database.types.ts`):
+   - Añadido `interest_transaction_id` en `public.loan_repayments` para enlazar 1:1 tanto la transacción de capital (`is_loan_principal = true`) como la de intereses (`is_loan_principal = false`) y permitir reversión limpia.
+2. Backend (`src/features/loans/actions/loan-actions.ts`):
+   - `recordLoanRepayment`: guarda `transaction_id` (capital) e `interest_transaction_id` (interés), separando capital no-ingreso e interés real.
+   - `revertLoanRepayment` y `deleteLoan`: revierten abonos (eliminando ambas transacciones vinculadas, descontando de cuenta destino y recalculando estado del préstamo) o eliminan préstamos sin abonos (restaurando desembolso + `4×1000` en cuenta origen y borrando transacción de desembolso) bajo verificación estricta de `user_id = user.id`.
+3. UI (`LoansDialog.tsx` y `DashboardMetricsSummary.tsx`):
+   - Bloque **"Te deben"** en Dashboard con capital pendiente, préstamos activos y acceso rápido al gestor, ahora con historial de abonos y botones de **Revertir** abono / **Eliminar** préstamo sin abonos.
+4. Pruebas (`tests/unit/loan-reversal.test.ts` — 2 pruebas, además de `loans-pockets-and-metrics.test.ts`):
+   - Reversión completa de abono (capital + interés) y restauración de préstamo + `4×1000` al eliminar.
+5. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (34 archivos, 421 pruebas).
+   - `npm run build` -> PASS (Next.js 14.2.35 exitoso).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB, BACKEND, FRONTEND & QA VERIFIER AGENTS (Ítem 5 de 5 — Bolsillos / Apartados en Cuentas + Cierre del Lote en `develop`)
+Task: Completado el soporte integral de bolsillos por cuenta y cierre disciplinado del lote semanal en `develop` (sin tocar `main`):
+1. Esquema y RLS (`20260411000000_loans_reimbursements_and_pockets.sql` & `src/types/database.types.ts`):
+   - Tabla `public.account_pockets` con `NUMERIC(12,2)`, `allocated_amount >= 0`, `target_amount > 0` opcional, `is_archived`, FK compuesta `account_pockets_account_owner (user_id, account_id) ON DELETE CASCADE`, trigger `trg_validate_account_pocket_allocation` y RLS estricto (`SELECT`, `INSERT`, `UPDATE`, `DELETE` con `(SELECT auth.uid()) = user_id`).
+2. Backend (`src/features/accounts/actions/pocket-actions.ts`):
+   - `listAccountPockets`, `createAccountPocket`, `updateAccountPocket` y `deleteAccountPocket`: validan ownership/RLS, bloquean bolsillos en `credit_card`, impiden exceder el saldo de la cuenta y nunca duplican el saldo total ni inflan ingresos/gastos.
+3. UI en Cuentas y Resumen en Dashboard:
+   - `AccountsClientView.tsx` & `AccountPocketsDialog.tsx`: muestra **Disponible libre** vs **Apartado en bolsillos**, con creación, ajuste, liberación rápida (**Liberar**) y eliminación de bolsillos (`CopCurrencyInput` sin centavos, `>= 16px` en móvil).
+   - `DashboardMetricsSummary.tsx`, `WelcomeHubDashboard.tsx` & `src/app/(dashboard)/page.tsx`: bloque compacto **Bolsillos en Cuentas** mostrando apartado vs disponible libre sin inflar patrimonio.
+4. Pruebas (`tests/unit/pockets-summary.test.ts` — 3 pruebas, además de `loans-pockets-and-metrics.test.ts`):
+   - Bloqueo en `credit_card`, liberación limpia a `0` sin modificar `accounts.current_balance`, y ownership estricto por `user_id`.
+5. Cierre del lote en `develop` (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (35 archivos, 424 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+   - Lote listo en `develop` para publicación semanal planificada (sin merge ni push a `main`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND & FRONTEND AGENTS (Fase 2 — Soporte Ampliado de Comprobantes / Bancos: Nequi sin SMS, BBVA, Davivienda)
+Task: Extendido el motor de parseo de comprobantes/notificaciones y su UI en `develop` (sin OCR de imágenes):
+1. Parser extensible (`src/lib/sms-transaction-parser.ts`):
+   - Reglas modulares y seguras contra ReDoS para **Nequi (comprobantes/notificaciones sin SMS)**, **BBVA** y **Davivienda / DaviPlata**, con `detectTextFormat` (`receipt`, `notification`, `sms`, `unknown`) validado por `SmsParseResultSchema` (Zod).
+   - Extracción de monto COP, fecha civil en `America/Bogota`, tipo (`income`/`expense`) y cuenta/entidad sugerida sin inventar categorías ni ejecutar mutaciones automáticas.
+   - Fallback seguro a entrada manual ante texto ambiguo o no soportado.
+2. UI en 2 pasos (`src/features/transactions/components/SmsTransactionModal.tsx` & `TransactionForm.tsx`):
+   - Paso 1 y 2 actualizados a **"Comprobante o SMS de transacción"** mostrando entidad y formato detectado (`Comprobante` / `Notificación` / `SMS`), permitiendo revisar cuenta (con vista previa de `4×1000`), múltiples categorías y notas antes de guardar.
+3. Pruebas (`tests/unit/receipt-parser-banks.test.ts` — 4 pruebas):
+   - Muestras anonimizadas de comprobante Nequi sin SMS, BBVA (egreso/ingreso), Davivienda / DaviPlata y caso ambiguo con fallback seguro.
+4. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 428 pruebas).
+   - `npm run build` -> PASS (Next.js 14.2.35 exitoso).
+Handoff status: COMPLETED
+
+### 2026-12-23 - SECURITY, QA VERIFIER & FRONTEND AGENTS (Cierre de Lote en `develop`, Checklist Semanal y Base OCR)
+Task: Cierre integral de lote y auditoría de regresión en `develop` (sin merge ni push a `main`):
+1. Protocolo de Publicación Semanal (`docs/RELEASE_CHECKLIST.md`):
+   - Checklist formal `develop` → `main` cubriendo higiene de secretos (`SUPABASE_SERVICE_ROLE_KEY` solo en `admin.ts`), gates obligatorios con salida `0`, paridad e idempotencia de migraciones SQL, RLS por `user_id = (SELECT auth.uid())`, aritmética `NUMERIC(12,2)` / `COP` sin centavos, `4×1000` y reversión atómica.
+2. Base Preparatoria para Captura / OCR Futuro (`src/lib/sms-transaction-parser.ts` & `SmsTransactionModal.tsx`):
+   - Definidos `ReceiptInputMode = "sms" | "text" | "image_pending"`, `ReceiptAdapterInput` y `parseReceiptInput` con fallback seguro sin activar OCR costoso.
+   - Indicador visual en `SmsTransactionModal.tsx` (`SMS / Texto pegado` activo y `Captura / OCR (Próximamente)` como punto de extensión).
+3. Resumen de Estado del Lote en `develop`:
+   - **Completado y verificado:** Pagos atómicos de tarjeta + 1 cuota + cuota de manejo + `4×1000`; deudas diferidas ya iniciadas (`settled_opening`) + intereses configurables; múltiples categorías por transacción (`transaction_categories`); transferencias entre cuentas (`transfer`); Dashboard Ítems 1–5 (promedio diario, "Te quedó", récords, gastos de trabajo/reembolsables, préstamos "Te deben" con reversión atómica, y bolsillos por cuenta); Fase 2 comprobantes (Nequi sin SMS, BBVA, Davivienda).
+   - **Pendientes explícitos para la siguiente ventana:** (a) Aplicar en Supabase SQL Editor / `supabase db push` las migraciones `20260409000000`, `20260410000000`, `20260411000000` y `20260412000000`; (b) Configurar SMTP gratuito (Resend/Brevo) si se desea personalizar la plantilla de registro; (c) Habilitar OCR de imágenes cuando se autorice proveedor/costo.
+4. Auditoría Final de Regresión (salida `0`):
+   - Escaneo de `service_role` / `createAdminClient`: únicamente en `src/lib/supabase/admin.ts`.
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 429 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
 
 # 10. FINAL RELEASE GATE
 
-Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Transferencias, Multi-Categoría, Deudas Diferidas, Intereses & Pagos 4x1000)
+Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
 
 - [x] All implementation agents are COMPLETED.
 - [x] Security Agent AppSec & RLS audit completed (0 `service_role` leaks, strict `auth.uid()` ownership).
-- [x] QA verification checklist is complete with 404 unit tests passing.
+- [x] QA verification checklist is complete with 429 unit tests passing.
 - [x] All required commands return exit code 0 (`tsc`, `lint`, `vitest`, `build`).
 - [x] Final QA verdict is APPROVED.
 
 Final QA Verdict: APPROVED
-All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (404/404 tests), and Next.js production build on branch `develop`.
+All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (429/429 tests), and Next.js production build on branch `develop`.

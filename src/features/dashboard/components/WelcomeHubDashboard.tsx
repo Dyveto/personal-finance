@@ -29,6 +29,10 @@ import {
 import { InstallmentProjectionsCard } from "@/features/dashboard/components/InstallmentProjectionsCard";
 import type { ProjectedInstallment } from "@/lib/finance/projections";
 import { DashboardKpiWidget } from "@/features/dashboard/components/widgets/DashboardKpiWidget";
+import { DashboardMetricsSummary } from "@/features/dashboard/components/widgets/DashboardMetricsSummary";
+import { LoansDialog } from "@/features/loans/components/LoansDialog";
+import type { LoanWithSummary } from "@/features/loans/actions/loan-actions";
+import type { DashboardFinancialMetrics } from "@/lib/finance/loans-and-metrics";
 import { DashboardActiveAccounts } from "@/features/dashboard/components/widgets/DashboardActiveAccounts";
 import { DashboardRecentTransactions } from "@/features/dashboard/components/widgets/DashboardRecentTransactions";
 import { WidgetWrapper } from "@/features/dashboard/components/widgets/WidgetWrapper";
@@ -44,6 +48,13 @@ interface WelcomeHubDashboardProps {
   categories: CategoryRow[];
   statements: CreditCardStatementRow[];
   initialLayout?: DashboardLayoutConfig | null;
+  loans?: LoanWithSummary[];
+  pocketsSummary?: {
+    totalAllocated: string;
+    freeAvailable: string;
+    activePocketsCount: number;
+  };
+  dashboardMetrics?: DashboardFinancialMetrics;
   authRequired?: boolean;
   availableMoney: string;
   creditDebt: string;
@@ -59,6 +70,9 @@ export function WelcomeHubDashboard({
   categories,
   statements,
   initialLayout,
+  loans = [],
+  pocketsSummary,
+  dashboardMetrics,
   authRequired,
   availableMoney,
   creditDebt,
@@ -67,6 +81,7 @@ export function WelcomeHubDashboard({
   categoryData,
   allProjections,
 }: WelcomeHubDashboardProps) {
+  const [isLoansOpen, setIsLoansOpen] = useState(false);
   // Configuración predeterminada segura
   const fallbackOrder = [...DEFAULT_DASHBOARD_WIDGET_ORDER];
   const initialOrder =
@@ -373,6 +388,22 @@ export function WelcomeHubDashboard({
           onSave={handleSave}
         />
       )}
+
+      {/* Tarjetas sobrias de métricas del período, préstamos y gastos de trabajo */}
+      {dashboardMetrics && (
+        <DashboardMetricsSummary
+          metrics={dashboardMetrics}
+          pocketsSummary={pocketsSummary}
+          onOpenLoans={() => setIsLoansOpen(true)}
+        />
+      )}
+
+      <LoansDialog
+        open={isLoansOpen}
+        onClose={() => setIsLoansOpen(false)}
+        accounts={accounts}
+        initialLoans={loans}
+      />
 
       {/* Secciones Reordenables del Dashboard */}
       <div className="space-y-6">

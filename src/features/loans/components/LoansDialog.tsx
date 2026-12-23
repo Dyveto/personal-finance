@@ -24,11 +24,13 @@ import type { LoanInterestMode } from "@/types/database.types";
 import {
   createLoan,
   recordLoanRepayment,
+  revertLoanRepayment,
+  deleteLoan,
   type LoanWithSummary,
 } from "@/features/loans/actions/loan-actions";
 import { formatMoneyCOP } from "@/lib/finance/money";
 import { calculateLoanInterestEstimate } from "@/lib/finance/loans-and-metrics";
-import { HandCoins, Loader2, Plus } from "lucide-react";
+import { HandCoins, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
 
 interface LoansDialogProps {
   open: boolean;
@@ -57,7 +59,7 @@ export function LoansDialog({
   const [principalAmount, setPrincipalAmount] = useState("");
   const [interestMode, setInterestMode] = useState<LoanInterestMode>("none");
   const [interestRate, setInterestRate] = useState("0");
-  const [totalInstallments, setTotalInstallments] = useState("1");
+  const totalInstallments = 1;
   const [repayingLoanId, setRepayingLoanId] = useState<string | null>(null);
   const [repayAccountId, setRepayAccountId] = useState(cashAndBankAccounts[0]?.id || "");
   const [repayPrincipal, setRepayPrincipal] = useState("");
@@ -69,7 +71,7 @@ export function LoansDialog({
     principalAmount: parseFloat(principalAmount || "0") || 0,
     interestRate: parseFloat(interestRate || "0") || 0,
     interestMode,
-    totalInstallments: parseInt(totalInstallments || "1", 10) || 1,
+    totalInstallments,
   });
 
   const handleCreateLoan = async (e: React.FormEvent) => {
@@ -87,7 +89,7 @@ export function LoansDialog({
         principal_amount: parseFloat(principalAmount),
         interest_rate: parseFloat(interestRate || "0") || 0,
         interest_mode: interestMode,
-        total_installments: parseInt(totalInstallments || "1", 10) || 1,
+        total_installments: totalInstallments,
         disbursement_date: todayStr,
       });
       if (!res.success) {
@@ -153,6 +155,49 @@ export function LoansDialog({
     }
   };
 
+  const handleRevertRepayment = async (loanId: string, repaymentId: string, principalPaid: number) => {
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await revertLoanRepayment(repaymentId);
+      if (!res.success) {
+        setErrorMsg(res.error || "No se pudo revertir el abono.");
+        return;
+      }
+      const next = loans.map((l) =>
+        l.id === loanId
+          ? {
+              ...l,
+              status: res.data.updatedStatus,
+              remainingPrincipal: String(Number(l.remainingPrincipal) + Number(principalPaid)),
+              repayments: l.repayments.filter((r) => r.id !== repaymentId),
+            }
+          : l
+      );
+      setLoans(next);
+      onLoansChanged?.(next);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteLoan = async (loanId: string) => {
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await deleteLoan(loanId);
+      if (!res.success) {
+        setErrorMsg(res.error || "No se pudo eliminar el préstamo.");
+        return;
+      }
+      const next = loans.filter((l) => l.id !== loanId);
+      setLoans(next);
+      onLoansChanged?.(next);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[88vh] overflow-y-auto bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl">
@@ -191,18 +236,62 @@ export function LoansDialog({
                       {loan.interest_mode !== "none" ? ` · Interés: ${loan.interest_rate}% (${loan.interest_mode})` : ""}
                     </p>
                   </div>
-                  {loan.status !== "paid" && loan.status !== "cancelled" && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setRepayingLoanId(loan.id)}
-                      className="h-7 px-2.5 text-xs rounded-lg"
-                    >
-                      Registrar abono
-                    </Button>
-                  )}
+                  <div className="flex items-center gap-1.5">
+                    {loan.status !== "paid" && loan.status !== "cancelled" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setRepayingLoanId(loan.id)}
+                        className="h-7 px-2.5 text-xs rounded-lg"
+                      >
+                        Registrar abono
+                      </Button>
+                    )}
+                    {loan.repayments.length === 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={isSubmitting}
+                        onClick={() => handleDeleteLoan(loan.id)}
+                        title="Eliminar y revertir préstamo"
+                        className="h-7 w-7 p-0 text-rose-500 hover:bg-rose-500/10 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    )}
+                  </div>
                 </div>
+
+                {loan.repayments.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] space-y-1">
+                    {loan.repayments.map((rep) => (
+                      <div
+                        key={rep.id}
+                        className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-[#94A3B8]"
+                      >
+                        <span>
+                          {rep.payment_date}: Capital {formatMoneyCOP(rep.principal_paid)}
+                          {Number(rep.interest_paid) > 0
+                            ? ` + Interés ${formatMoneyCOP(rep.interest_paid)}`
+                            : ""}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={isSubmitting}
+                          onClick={() => handleRevertRepayment(loan.id, rep.id, rep.principal_paid)}
+                          className="h-6 px-2 text-[11px] text-rose-500 hover:bg-rose-500/10 rounded-md flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Revertir</span>
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {repayingLoanId === loan.id && (
                   <div className="p-3 rounded-xl bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] space-y-2.5">

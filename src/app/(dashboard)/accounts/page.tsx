@@ -1,4 +1,5 @@
 import { listAccounts } from "@/features/accounts/actions/account-actions";
+import { listAccountPockets } from "@/features/accounts/actions/pocket-actions";
 import { AccountsClientView } from "@/features/accounts/components/AccountsClientView";
 import { AlertCircle } from "lucide-react";
 
@@ -8,7 +9,11 @@ export const metadata = {
 };
 
 export default async function AccountsPage() {
-  const result = await listAccounts();
+  const [result, pocketsResult] = await Promise.all([
+    listAccounts(),
+    listAccountPockets(),
+  ]);
+  const pockets = pocketsResult.success ? pocketsResult.data : [];
 
   if (!result.success) {
     const isAuthError = typeof result.error === "string" && result.error.includes("Unauthorized");
@@ -43,5 +48,5 @@ export default async function AccountsPage() {
     );
   }
 
-  return <AccountsClientView initialAccounts={result.data} />;
+  return <AccountsClientView initialAccounts={result.data} initialPockets={pockets} />;
 }

@@ -34,6 +34,7 @@ export const SmsParseResultSchema = z.object({
   matchedAccountId: z.string().nullable(),
   accountMatched: z.boolean(),
   suggestedDescription: z.string(),
+  detectedFormat: z.enum(["sms", "receipt", "notification", "unknown"]).optional(),
   confidence: z.enum(["high", "partial", "none"]),
   warnings: z.array(z.string()),
 });
@@ -54,23 +55,23 @@ const KNOWN_BANKS: BankRule[] = [
   },
   {
     name: "Nequi",
-    pattern: /\bnequi\b|¡?enviaste\s+plata!?|¡?te\s+lleg[oó]\s+plata!?|¡?te\s+enviaron\s+plata!?/i,
+    pattern: /\bnequi\b|comprobante\s+nequi|¡?env[ií]o\s+realizado!?|¡?enviaste\s+plata!?|¡?te\s+lleg[oó]\s+plata!?|¡?te\s+enviaron\s+plata!?/i,
     aliases: ["nequi"],
   },
   {
     name: "BBVA",
-    pattern: /\bbbva\b/i,
+    pattern: /\bbbva\b|transferencia\s+(exitosa\s+)?bbva/i,
     aliases: ["bbva"],
-  },
-  {
-    name: "Nu",
-    pattern: /\b(nu|nubank)\b/i,
-    aliases: ["nu", "nubank"],
   },
   {
     name: "Davivienda",
     pattern: /\b(davivienda|daviplata)\b/i,
     aliases: ["davivienda", "daviplata"],
+  },
+  {
+    name: "Nu",
+    pattern: /\b(nu|nubank)\b/i,
+    aliases: ["nu", "nubank"],
   },
   {
     name: "Scotiabank Colpatria",
@@ -396,7 +397,7 @@ function inferTransactionType(text: string, detectedBank: string | null): "expen
     }
   }
 
-  // Señales de Nequi
+  // Señales de Nequi (SMS, notificación y comprobante copiado)
   if (detectedBank === "Nequi" || /nequi/i.test(lower)) {
     if (
       /te\s+lleg[oó]\s+plata/i.test(lower) ||
@@ -409,11 +410,42 @@ function inferTransactionType(text: string, detectedBank: string | null): "expen
     }
 
     if (
+      /env[ií]o\s+realizado/i.test(lower) ||
+      /env[ií]o\s+exitoso/i.test(lower) ||
+      /comprobante\s+nequi/i.test(lower) ||
       /enviaste\s+plata/i.test(lower) ||
       /enviaste\b/i.test(lower) ||
       /pagaste\b/i.test(lower) ||
       /sacaste\b/i.test(lower) ||
       /pago\s+exitoso/i.test(lower)
+    ) {
+      return "expense";
+    }
+  }
+
+  // Señales de BBVA
+  if (detectedBank === "BBVA") {
+    if (/abono\s+recibido|transferencia\s+recibida|te\s+transfirieron|recibiste/i.test(lower)) {
+      return "income";
+    }
+    if (
+      /transferencia\s+exitosa|compra\s+aprobada|pago\s+exitoso|pago\s+realizado|retiro/i.test(
+        lower
+      )
+    ) {
+      return "expense";
+    }
+  }
+
+  // Señales de Davivienda / DaviPlata
+  if (detectedBank === "Davivienda") {
+    if (/recibiste|te\s+pasaron|abono\s+recibido|transferencia\s+recibida/i.test(lower)) {
+      return "income";
+    }
+    if (
+      /pasaste|compra\s+por|comprobante\s+davivienda|pago\s+realizado|transferencia\s+exitosa|retiro/i.test(
+        lower
+      )
     ) {
       return "expense";
     }
@@ -547,6 +579,24 @@ function matchUserAccount(
   return { matchedAccountId: null, accountMatched: false };
 }
 
+function detectTextFormat(text: string): "sms" | "receipt" | "notification" | "unknown" {
+  const lower = text.toLowerCase();
+  if (
+    /comprobante|referencia|¿cu[aá]nto\?|env[ií]o\s+realizado|n[uú]mero\s+de\s+aprobaci[oó]n/i.test(
+      lower
+    )
+  ) {
+    return "receipt";
+  }
+  if (/¡?te\s+lleg[oó]\s+plata|¡?enviaste\s+plata|compra\s+aprobada|transferencia\s+exitosa/i.test(lower)) {
+    return "notification";
+  }
+  if (/\b(bancolombia|davivienda|bbva|nu)\b/i.test(lower)) {
+    return "sms";
+  }
+  return "unknown";
+}
+
 /**
  * Función principal y pura para parseo y normalización de SMS / notificaciones bancarias.
  *
@@ -612,7 +662,8 @@ export function parseSmsTransaction(
     warnings
   );
 
-  // 8. Determinar nivel de confianza
+  // 8. Determinar formato y nivel de confianza
+  const detectedFormat = detectTextFormat(cleanText);
   let confidence: "high" | "partial" | "none" = "none";
   if (type !== null && amount !== null && date !== null && (detectedBank !== null || detectedAccountRef !== null)) {
     confidence = "high";
@@ -629,10 +680,50 @@ export function parseSmsTransaction(
     matchedAccountId,
     accountMatched,
     suggestedDescription,
+    detectedFormat,
     confidence,
     warnings,
   };
 
   // Validación final garantizada con el esquema Zod
   return SmsParseResultSchema.parse(rawResult);
+}
+
+/**
+ * Modos de entrada soportados y punto de extensión futuro para OCR de capturas de pantalla.
+ */
+export type ReceiptInputMode = "sms" | "text" | "image_pending";
+
+export interface ReceiptAdapterInput {
+  mode: ReceiptInputMode;
+  rawText?: string;
+}
+
+/**
+ * Adaptador extensible para futuros orígenes (SMS, texto copiado de comprobante o imagen OCR).
+ * En modo `image_pending` retorna un fallback seguro sin ejecutar llamadas externas ni OCR costoso.
+ */
+export function parseReceiptInput(
+  input: ReceiptAdapterInput,
+  accounts: ReadonlyArray<UserAccount> = []
+): SmsParseResult {
+  if (input.mode === "image_pending") {
+    return SmsParseResultSchema.parse({
+      type: null,
+      amount: null,
+      date: null,
+      detectedBank: null,
+      detectedAccountRef: null,
+      matchedAccountId: null,
+      accountMatched: false,
+      suggestedDescription: "",
+      detectedFormat: "unknown",
+      confidence: "none",
+      warnings: [
+        "La lectura automática de capturas (OCR) está preparada para una fase futura. Pega el texto del comprobante o registra manualmente.",
+      ],
+    });
+  }
+
+  return parseSmsTransaction(input.rawText ?? "", accounts);
 }

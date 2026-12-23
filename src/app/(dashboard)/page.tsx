@@ -3,7 +3,10 @@ import { listTransactions } from "@/features/transactions/actions/transaction-ac
 import { listCategories } from "@/features/categories/actions/category-actions";
 import { listAllStatements } from "@/features/credit-cards/actions/statement-actions";
 import { getDashboardLayout } from "@/features/dashboard/actions/dashboard-actions";
-import { addMoney, roundMoney } from "@/lib/finance/money";
+import { listLoans } from "@/features/loans/actions/loan-actions";
+import { listAccountPockets } from "@/features/accounts/actions/pocket-actions";
+import { calculateDashboardFinancialMetrics } from "@/lib/finance/loans-and-metrics";
+import { addMoney, subtractMoney, roundMoney, compareMoney } from "@/lib/finance/money";
 import type {
   MonthlyFlowItem,
   CategoryExpenseItem,
@@ -22,12 +25,16 @@ export default async function DashboardPage() {
     categoriesResult,
     statementsResult,
     layoutResult,
+    loansResult,
+    pocketsResult,
   ] = await Promise.all([
     listAccounts(),
     listTransactions({ limit: 300 }),
     listCategories(),
     listAllStatements(),
     getDashboardLayout(),
+    listLoans(),
+    listAccountPockets(),
   ]);
 
   const accounts = accountsResult.success ? accountsResult.data : [];
@@ -35,6 +42,23 @@ export default async function DashboardPage() {
   const categories = categoriesResult.success ? categoriesResult.data : [];
   const statements = statementsResult.success ? statementsResult.data : [];
   const initialLayout = layoutResult.success ? layoutResult.data : null;
+  const loans = loansResult.success ? loansResult.data : [];
+  const pockets = pocketsResult.success ? pocketsResult.data : [];
+  const allRepayments = loans.flatMap((l) => l.repayments || []);
+
+  const now = new Date();
+  const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`;
+
+  const dashboardMetrics = calculateDashboardFinancialMetrics({
+    transactions,
+    startDate: monthStart,
+    endDate: todayIso,
+    loans,
+    repayments: allRepayments,
+  });
 
   const authRequired =
     (!accountsResult.success && typeof accountsResult.error === "string" && accountsResult.error.includes("Unauthorized")) ||
@@ -60,6 +84,23 @@ export default async function DashboardPage() {
       }
     }
   }
+
+  let totalAllocatedInPockets = "0.00";
+  let activePocketsCount = 0;
+  for (const pocket of pockets) {
+    if (!pocket.is_archived) {
+      totalAllocatedInPockets = addMoney(totalAllocatedInPockets, roundMoney(pocket.allocated_amount));
+      activePocketsCount += 1;
+    }
+  }
+  const rawFreeAvailable = subtractMoney(availableMoney, totalAllocatedInPockets);
+  const freeAvailableMoney =
+    compareMoney(rawFreeAvailable, "0.00") > 0 ? rawFreeAvailable : "0.00";
+  const pocketsSummary = {
+    totalAllocated: totalAllocatedInPockets,
+    freeAvailable: freeAvailableMoney,
+    activePocketsCount,
+  };
 
   // 1. Datos para Gráfico de Flujo Mensual (Ingresos vs. Gastos)
   const monthlyFlowMap = new Map<string, { income: number; expense: number }>();
@@ -139,6 +180,9 @@ export default async function DashboardPage() {
       categories={categories}
       statements={statements}
       initialLayout={initialLayout}
+      loans={loans}
+      pocketsSummary={pocketsSummary}
+      dashboardMetrics={dashboardMetrics}
       authRequired={authRequired}
       availableMoney={availableMoney}
       creditDebt={creditDebt}

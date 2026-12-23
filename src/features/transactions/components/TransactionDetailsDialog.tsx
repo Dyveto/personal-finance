@@ -267,6 +267,11 @@ export function TransactionDetailsDialog({
                 >
                   {isIncome ? "Ingreso" : isTransfer ? "Transferencia" : "Gasto"}
                 </span>
+                {transaction.is_reimbursement && (
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold uppercase">
+                    Reembolsable / Trabajo
+                  </span>
+                )}
                 {transaction.is_installment && transaction.installment_count > 1 ? (
                   <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] text-[10px] font-bold uppercase">
                     {transaction.installment_count} cuotas

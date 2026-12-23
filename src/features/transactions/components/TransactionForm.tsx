@@ -56,6 +56,7 @@ const TransactionFormSchema = z
     installment_count: z.string(),
     is_already_started: z.boolean().optional(),
     paid_installments_count: z.string().optional(),
+    is_reimbursement: z.boolean().optional(),
     notes: z.string().trim().max(1000).optional().or(z.literal("")),
   })
   .superRefine((data, ctx) => {
@@ -204,6 +205,7 @@ export function TransactionForm({
       installment_count: initialData?.installment_count ? initialData.installment_count.toString() : prefillData?.installment_count || "1",
       is_already_started: initialData?.is_already_started ?? false,
       paid_installments_count: initialData?.paid_installments_count ? initialData.paid_installments_count.toString() : "0",
+      is_reimbursement: initialData?.is_reimbursement ?? false,
       notes: initialData?.notes || prefillData?.notes || "",
     },
   });
@@ -379,6 +381,8 @@ export function TransactionForm({
           transaction_type: values.transaction_type,
           transaction_date: values.transaction_date,
           installment_count: isInstallmentActive ? count : 1,
+          is_reimbursement:
+            values.transaction_type !== "transfer" ? Boolean(values.is_reimbursement) : false,
           notes: values.notes || null,
         };
 
@@ -457,6 +461,8 @@ export function TransactionForm({
           transaction_date: values.transaction_date,
           is_installment: false,
           installment_count: 1,
+          is_reimbursement:
+            values.transaction_type !== "transfer" ? Boolean(values.is_reimbursement) : false,
           notes: values.notes || null,
         };
 
@@ -878,6 +884,30 @@ export function TransactionForm({
           <p className="text-xs text-rose-500">{errors.description.message}</p>
         )}
       </div>
+
+      {/* Marca de Devolución / Gasto Reembolsable */}
+      {selectedType !== "transfer" && (
+        <label
+          htmlFor="is_reimbursement"
+          className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#0B0F19]/40 cursor-pointer"
+        >
+          <input
+            id="is_reimbursement"
+            type="checkbox"
+            checked={Boolean(watch("is_reimbursement"))}
+            onChange={(e) => setValue("is_reimbursement", e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-white/20 text-amber-600 focus:ring-amber-500"
+          />
+          <span className="text-xs text-slate-700 dark:text-[#E2E8F0]">
+            <strong className="block font-semibold">
+              Devolución / gasto de trabajo reembolsable
+            </strong>
+            <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+              Se registra en la cuenta pero se excluye de ingresos y gastos reales del mes.
+            </span>
+          </span>
+        </label>
+      )}
 
       {/* Opciones de Cuotas en Tarjeta de Crédito */}
       {isCreditCard && (

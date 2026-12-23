@@ -492,6 +492,7 @@ export interface Database {
           total_paid: number
           payment_date: string
           transaction_id: string | null
+          interest_transaction_id?: string | null
           notes: string | null
           created_at: string
         }
@@ -505,6 +506,7 @@ export interface Database {
           total_paid: number
           payment_date: string
           transaction_id?: string | null
+          interest_transaction_id?: string | null
           notes?: string | null
           created_at?: string
         }
@@ -518,6 +520,7 @@ export interface Database {
           total_paid?: number
           payment_date?: string
           transaction_id?: string | null
+          interest_transaction_id?: string | null
           notes?: string | null
           created_at?: string
         }

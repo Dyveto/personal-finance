@@ -1516,6 +1516,11 @@ export function TransactionsClientView({
                             TRANSFERENCIA
                           </span>
                         )}
+                        {tx.is_reimbursement && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
+                            REEMBOLSABLE
+                          </span>
+                        )}
                         {/^(Pago Mínimo|Pago Total del Mes|Pago Deuda Total|Abono Personalizado|Abono a tarjeta|Pago extracto)/i.test(
                           tx.description
                         ) && (

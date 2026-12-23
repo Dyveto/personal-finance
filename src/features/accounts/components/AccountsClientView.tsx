@@ -11,6 +11,7 @@ import {
   Calendar,
   ShieldAlert,
   Pencil,
+  PiggyBank,
   Trash2,
   CheckCircle2,
   AlertCircle,
@@ -26,17 +27,23 @@ import {
 } from "@/components/ui/dialog";
 import { ConfirmDeleteDialog } from "@/components/shared/ConfirmDeleteDialog";
 import { AccountForm } from "@/features/accounts/components/AccountForm";
+import { AccountPocketsDialog } from "@/features/accounts/components/AccountPocketsDialog";
 import {
   deleteAccount,
   type AccountRow,
 } from "@/features/accounts/actions/account-actions";
+import type { AccountPocketRow } from "@/types/database.types";
 import { formatMoneyCOP, addMoney, subtractMoney, roundMoney } from "@/lib/finance/money";
 
 interface AccountsClientViewProps {
   initialAccounts: AccountRow[];
+  initialPockets?: AccountPocketRow[];
 }
 
-export function AccountsClientView({ initialAccounts }: AccountsClientViewProps) {
+export function AccountsClientView({
+  initialAccounts,
+  initialPockets = [],
+}: AccountsClientViewProps) {
   const router = useRouter();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<AccountRow | null>(null);
@@ -45,6 +52,8 @@ export function AccountsClientView({ initialAccounts }: AccountsClientViewProps)
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[]>(initialAccounts);
+  const [pockets, setPockets] = useState<AccountPocketRow[]>(initialPockets);
+  const [pocketsAccount, setPocketsAccount] = useState<AccountRow | null>(null);
   const [activeTab, setActiveTab] = useState<"all" | "standard" | "credit">("all");
 
   // Sincronizar estado local al recibir nuevos datos desde revalidación del servidor
@@ -370,7 +379,7 @@ export function AccountsClientView({ initialAccounts }: AccountsClientViewProps)
                   {/* Saldo Principal */}
                   <div className="mt-5">
                     <span className="text-xs text-slate-600 dark:text-[#94A3B8] block">
-                      {isCredit ? "Deuda Actual Pendiente:" : "Saldo Disponible:"}
+                      {isCredit ? "Deuda Actual Pendiente:" : "Saldo Total en Cuenta:"}
                     </span>
                     <div
                       className={`text-2xl font-heading font-extrabold tracking-tight mt-0.5 ${
@@ -382,6 +391,34 @@ export function AccountsClientView({ initialAccounts }: AccountsClientViewProps)
                       {formatMoneyCOP(acc.current_balance)}
                     </div>
                   </div>
+
+                  {/* Desglose de Bolsillos en cuentas de efectivo/banco */}
+                  {!isCredit && (() => {
+                    const accPockets = pockets.filter(
+                      (p) => p.account_id === acc.id && !p.is_archived
+                    );
+                    let allocatedSum = "0.00";
+                    for (const p of accPockets) {
+                      allocatedSum = addMoney(allocatedSum, roundMoney(p.allocated_amount));
+                    }
+                    const freeSum = subtractMoney(roundMoney(acc.current_balance), allocatedSum);
+                    return (
+                      <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-white/[0.08] space-y-1 text-xs">
+                        <div className="flex justify-between text-slate-600 dark:text-[#94A3B8]">
+                          <span>Disponible libre:</span>
+                          <span className="font-semibold text-[#10B981]">
+                            {formatMoneyCOP(freeSum)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-slate-600 dark:text-[#94A3B8]">
+                          <span>Apartado en bolsillos ({accPockets.length}):</span>
+                          <span className="font-semibold text-amber-600 dark:text-[#D4AF37]">
+                            {formatMoneyCOP(allocatedSum)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Detalle para Tarjetas de Crédito */}
                   {isCredit && (
@@ -439,7 +476,19 @@ export function AccountsClientView({ initialAccounts }: AccountsClientViewProps)
                     <ShieldAlert className="w-3.5 h-3.5" />
                     <span>Activa</span>
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {!isCredit && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPocketsAccount(acc)}
+                        className="h-7 px-2.5 text-xs text-amber-700 dark:text-[#D4AF37] border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 flex items-center gap-1 rounded-xl"
+                      >
+                        <PiggyBank className="w-3.5 h-3.5" />
+                        <span>Bolsillos</span>
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -476,6 +525,13 @@ export function AccountsClientView({ initialAccounts }: AccountsClientViewProps)
         description={`¿Estás seguro de eliminar "${deletingAccount?.name}"? Esta acción eliminará permanentemente todas sus transacciones asociadas y actualizará los balances.`}
         onConfirm={handleConfirmDelete}
         isDeleting={isDeleting}
+      />
+
+      <AccountPocketsDialog
+        account={pocketsAccount}
+        pockets={pockets}
+        onClose={() => setPocketsAccount(null)}
+        onChanged={(next) => setPockets(next)}
       />
     </div>
   );

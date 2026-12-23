@@ -94,6 +94,7 @@ export interface DashboardFinancialMetrics {
     reimbursableExpensesTotal: string;
     reimbursementsRecoveredTotal: string;
     pendingReimbursement: string;
+    leftoverAfterPendingWork: string;
   };
 }
 
@@ -118,10 +119,18 @@ export function calculateDashboardFinancialMetrics(input: {
   transactions: TransactionRow[];
   startDate: string;
   endDate: string;
+  referenceDate?: string;
   loans?: LoanRow[];
   repayments?: LoanRepaymentRow[];
 }): DashboardFinancialMetrics {
-  const { transactions, startDate, endDate, loans = [], repayments = [] } = input;
+  const {
+    transactions,
+    startDate,
+    endDate,
+    referenceDate,
+    loans = [],
+    repayments = [],
+  } = input;
 
   let totalRealIncome = "0.00";
   let totalRealExpense = "0.00";
@@ -183,24 +192,45 @@ export function calculateDashboardFinancialMetrics(input: {
 
   let mostExpensiveDay: { date: string; totalAmount: string } | null = null;
   for (const [date, totalAmount] of Array.from(dailyExpenseMap.entries())) {
-    if (!mostExpensiveDay || compareMoney(totalAmount, mostExpensiveDay.totalAmount) > 0) {
+    if (
+      !mostExpensiveDay ||
+      compareMoney(totalAmount, mostExpensiveDay.totalAmount) > 0 ||
+      (compareMoney(totalAmount, mostExpensiveDay.totalAmount) === 0 &&
+        date > mostExpensiveDay.date)
+    ) {
       mostExpensiveDay = { date, totalAmount };
     }
   }
 
+  const bogotaToday =
+    referenceDate ??
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Bogota",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+  const effectiveEndDate = endDate > bogotaToday ? bogotaToday : endDate;
   const startMs = new Date(`${startDate}T00:00:00Z`).getTime();
-  const endMs = new Date(`${endDate}T00:00:00Z`).getTime();
+  const effectiveEndMs = new Date(`${effectiveEndDate}T00:00:00Z`).getTime();
   const totalDays =
-    Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
-      ? Math.floor((endMs - startMs) / 86400000) + 1
-      : 1;
+    Number.isFinite(startMs) && Number.isFinite(effectiveEndMs) && effectiveEndMs >= startMs
+      ? Math.floor((effectiveEndMs - startMs) / 86400000) + 1
+      : 0;
 
-  const daysWithSpend = dailyExpenseMap.size;
-  const zeroSpendDaysCount = Math.max(0, totalDays - daysWithSpend);
+  let daysWithSpendInElapsed = 0;
+  for (const date of Array.from(dailyExpenseMap.keys())) {
+    if (date >= startDate && date <= effectiveEndDate) {
+      daysWithSpendInElapsed += 1;
+    }
+  }
+  const zeroSpendDaysCount = Math.max(0, totalDays - daysWithSpendInElapsed);
 
-  const dailyAverageExpense = new Decimal(totalRealExpense)
-    .div(Math.max(1, totalDays))
-    .toFixed(2, Decimal.ROUND_HALF_UP);
+  const dailyAverageExpense =
+    totalDays > 0
+      ? new Decimal(totalRealExpense).div(totalDays).toFixed(2, Decimal.ROUND_HALF_UP)
+      : "0.00";
 
   const averageExpensePerTx =
     realExpenseTxCount > 0
@@ -243,6 +273,7 @@ export function calculateDashboardFinancialMetrics(input: {
   );
   const pendingReimbursement =
     compareMoney(rawPendingReimbursement, "0.00") > 0 ? rawPendingReimbursement : "0.00";
+  const leftoverAfterPendingWork = subtractMoney(leftoverAmount, pendingReimbursement);
 
   return {
     totalRealIncome,
@@ -264,6 +295,7 @@ export function calculateDashboardFinancialMetrics(input: {
       reimbursableExpensesTotal,
       reimbursementsRecoveredTotal,
       pendingReimbursement,
+      leftoverAfterPendingWork,
     },
   };
 }

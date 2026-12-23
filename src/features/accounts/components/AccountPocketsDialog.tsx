@@ -100,6 +100,24 @@ export function AccountPocketsDialog({
     }
   };
 
+  const handleRelease = async (pocket: AccountPocketRow) => {
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      const res = await updateAccountPocket({
+        pocket_id: pocket.id,
+        allocated_amount: 0,
+      });
+      if (!res.success) {
+        setErrorMsg(res.error || "No se pudo liberar el bolsillo.");
+        return;
+      }
+      onChanged(pockets.map((p) => (p.id === pocket.id ? res.data : p)));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleDelete = async (pocketId: string) => {
     setErrorMsg(null);
     setIsSubmitting(true);
@@ -169,6 +187,18 @@ export function AccountPocketsDialog({
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
+                    {Number(pocket.allocated_amount) > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={isSubmitting}
+                        onClick={() => handleRelease(pocket)}
+                        className="h-7 px-2 text-xs text-emerald-600 dark:text-[#10B981] hover:bg-emerald-500/10 rounded-lg"
+                      >
+                        Liberar
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
