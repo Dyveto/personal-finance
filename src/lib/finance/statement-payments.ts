@@ -8,6 +8,7 @@ import {
   evaluateManagementFee,
 } from "./management-fee";
 import type { ManagementFeeType } from "@/types/database.types";
+import type { ProjectedInstallment } from "./projections";
 
 export interface StatementPaymentCalculationInput {
   /**
@@ -226,4 +227,133 @@ export function allocateCustomPaymentDeterministically(input: {
     coveredTransactionIds,
     remainingBudget: budget,
   };
+}
+
+export interface StatementCycleCardInfo {
+  id: string;
+  name: string;
+  management_fee?: number | string | null;
+  management_fee_type?: ManagementFeeType | string | null;
+  is_active?: boolean;
+}
+
+export interface StatementCycleSummary {
+  key: string;
+  month: string;
+  accountId: string;
+  accountName: string;
+  installmentsSubtotal: string;
+  managementFeeAmount: string;
+  managementFeeIncluded: boolean;
+  managementFeeReason: string;
+  totalAmount: string;
+  items: ProjectedInstallment[];
+}
+
+/**
+ * Construye de forma idempotente los resúmenes de extracto por (tarjeta, mes de corte),
+ * integrando las compras/cuotas del ciclo más la cuota de manejo correspondiente
+ * sin duplicarla al recalcular el corte.
+ */
+export function buildStatementCycleSummaries(input: {
+  projections: ProjectedInstallment[];
+  creditCards: StatementCycleCardInfo[];
+  currentStatementMonth?: string;
+}): StatementCycleSummary[] {
+  const map = new Map<
+    string,
+    {
+      key: string;
+      month: string;
+      accountId: string;
+      accountName: string;
+      installmentsSubtotal: string;
+      items: ProjectedInstallment[];
+    }
+  >();
+
+  for (const proj of input.projections) {
+    const accountId = proj.accountId || "default";
+    const key = `${accountId}_${proj.statementMonth}`;
+    const amtStr = roundMoney(proj.amount);
+
+    const existing = map.get(key);
+    if (existing) {
+      existing.installmentsSubtotal = addMoney(existing.installmentsSubtotal, amtStr);
+      existing.items.push(proj);
+    } else {
+      map.set(key, {
+        key,
+        month: proj.statementMonth,
+        accountId,
+        accountName: proj.accountName,
+        installmentsSubtotal: amtStr,
+        items: [proj],
+      });
+    }
+  }
+
+  // Asegurar visibilidad de cuota de manejo en el ciclo actual cuando aplica sin compras
+  if (input.currentStatementMonth) {
+    for (const card of input.creditCards) {
+      if (card.is_active === false) continue;
+      const feeNum = Number(card.management_fee ?? 0);
+      if (feeNum <= 0) continue;
+      if (
+        card.management_fee_type === "fixed_monthly" ||
+        card.management_fee_type === "exempt_if_used"
+      ) {
+        const key = `${card.id}_${input.currentStatementMonth}`;
+        if (!map.has(key)) {
+          map.set(key, {
+            key,
+            month: input.currentStatementMonth,
+            accountId: card.id,
+            accountName: card.name,
+            installmentsSubtotal: "0.00",
+            items: [],
+          });
+        }
+      }
+    }
+  }
+
+  const cardsMap = new Map(input.creditCards.map((c) => [c.id, c]));
+  const summaries: StatementCycleSummary[] = [];
+
+  for (const group of Array.from(map.values())) {
+    const card = cardsMap.get(group.accountId);
+    const hasUsageInPeriod = group.items.length > 0;
+    const feeEval =
+      card && card.management_fee_type && card.management_fee !== undefined && card.management_fee !== null
+        ? evaluateManagementFee({
+            feeAmount: card.management_fee,
+            feeType: card.management_fee_type as ManagementFeeType,
+            hasUsageInPeriod,
+          })
+        : {
+            applies: false,
+            calculatedFee: "0.00",
+            feeType: "exempt" as ManagementFeeType,
+            reason: "Sin cuota de manejo configurada.",
+          };
+
+    const managementFeeAmount = feeEval.applies ? feeEval.calculatedFee : "0.00";
+    const totalAmount = addMoney(group.installmentsSubtotal, managementFeeAmount);
+
+    summaries.push({
+      key: group.key,
+      month: group.month,
+      accountId: group.accountId,
+      accountName: group.accountName,
+      installmentsSubtotal: group.installmentsSubtotal,
+      managementFeeAmount,
+      managementFeeIncluded: feeEval.applies,
+      managementFeeReason: feeEval.reason,
+      totalAmount,
+      items: group.items,
+    });
+  }
+
+  return summaries.sort((a, b) => a.month.localeCompare(b.month));
 }

@@ -289,6 +289,9 @@ export async function markExtractAsPaid(
     const closingDate = formatCivilDate(stmtYear, stmtMonth, closingDay);
     const dueDate = calculatePaymentDueDate(closingDate, cardClosingDay, cardPaymentDueDay);
     const calculatedPeriodTotalNum = parseFloat(calculatedPeriodTotal);
+    const managementFeeAppliedNum = parseFloat(paymentOptions.managementFeeApplied);
+    const statementTotalWithFeeStr = addMoney(calculatedPeriodTotal, paymentOptions.managementFeeApplied);
+    const statementTotalWithFeeNum = parseFloat(statementTotalWithFeeStr);
 
     const gmfAmountForStatement = paymentAccount ? parseFloat(fourPerThousandStr) : null;
     const paymentTypeLabel =
@@ -346,7 +349,7 @@ export async function markExtractAsPaid(
           p_statement_month: validated.statementMonth,
           p_closing_date: closingDate,
           p_due_date: dueDate,
-          p_total_amount: calculatedPeriodTotalNum > 0 ? calculatedPeriodTotalNum : finalAmountNum,
+          p_total_amount: statementTotalWithFeeNum > 0 ? statementTotalWithFeeNum : finalAmountNum,
           p_paid_amount: finalAmountNum,
           p_minimum_payment: parseFloat(paymentOptions.minimumPayment),
           p_payment_type: effectivePaymentType,
@@ -358,6 +361,8 @@ export async function markExtractAsPaid(
           p_tx_description: txDescription,
           p_tx_notes: txNotes,
           p_stmt_notes: stmtNotes,
+          p_installments_amount: calculatedPeriodTotalNum,
+          p_management_fee_amount: managementFeeAppliedNum,
         }
       );
 
@@ -398,7 +403,9 @@ export async function markExtractAsPaid(
             statement_month: validated.statementMonth,
             closing_date: closingDate,
             due_date: dueDate,
-            total_amount: calculatedPeriodTotalNum > 0 ? calculatedPeriodTotalNum : finalAmountNum,
+            total_amount: statementTotalWithFeeNum > 0 ? statementTotalWithFeeNum : finalAmountNum,
+            installments_amount: calculatedPeriodTotalNum,
+            management_fee_amount: managementFeeAppliedNum,
             paid_amount: finalAmountNum,
             payment_type: effectivePaymentType,
             minimum_payment: parseFloat(paymentOptions.minimumPayment),

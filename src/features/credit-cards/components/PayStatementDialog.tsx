@@ -317,22 +317,46 @@ export function PayStatementDialog({
             )}
 
             {/* Resumen del Extracto y Deuda */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
-                  Extracto {statementMonth}
-                </p>
-                <p className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  {creditCardName}
-                </p>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
+                    Extracto {statementMonth}
+                  </p>
+                  <p className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    {creditCardName}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
+                    Deuda Total
+                  </p>
+                  <p className="text-base font-heading font-extrabold text-amber-600 dark:text-[#D4AF37]">
+                    {formatMoneyCOP(options.maxAllowedPayment)}
+                  </p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
-                  Deuda Total
-                </p>
-                <p className="text-base font-heading font-extrabold text-amber-600 dark:text-[#D4AF37]">
-                  {formatMoneyCOP(options.maxAllowedPayment)}
-                </p>
+              <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-[#94A3B8]">
+                <span>
+                  Compras / cuotas:{" "}
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                    {formatMoneyCOP(roundMoney(totalAmount))}
+                  </strong>
+                </span>
+                <span>
+                  Cuota de manejo:{" "}
+                  <strong
+                    className={
+                      options.managementFeeIncluded
+                        ? "text-amber-700 dark:text-[#D4AF37]"
+                        : "text-emerald-700 dark:text-emerald-400"
+                    }
+                  >
+                    {options.managementFeeIncluded
+                      ? `+${formatMoneyCOP(options.managementFeeApplied)}`
+                      : "$0 (Exenta)"}
+                  </strong>
+                </span>
               </div>
             </div>
 

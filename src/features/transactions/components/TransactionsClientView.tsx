@@ -13,6 +13,7 @@ import {
   Wallet,
   Pencil,
   Trash2,
+  Eye,
   AlertCircle,
   CheckCircle2,
   Filter,
@@ -51,6 +52,7 @@ import {
   TransactionForm,
   type TransactionCreatedResult,
 } from "@/features/transactions/components/TransactionForm";
+import { TransactionDetailsDialog } from "@/features/transactions/components/TransactionDetailsDialog";
 import { SmsTransactionModal } from "@/features/transactions/components/SmsTransactionModal";
 import { CategoryMultiSelect } from "@/features/transactions/components/CategoryMultiSelect";
 import { AccountMultiSelect } from "@/features/transactions/components/AccountMultiSelect";
@@ -133,6 +135,7 @@ export function TransactionsClientView({
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSmsModalOpen, setIsSmsModalOpen] = useState(false);
   const [transactions, setTransactions] = useState<TransactionRow[]>(initialTransactions ?? []);
+  const [viewingTransaction, setViewingTransaction] = useState<TransactionRow | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<TransactionRow | null>(null);
   const [deletingTransaction, setDeletingTransaction] = useState<TransactionRow | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -1403,9 +1406,9 @@ export function TransactionsClientView({
               return (
                 <div
                   key={tx.id}
-                  className="p-4 sm:p-5 flex items-center justify-between gap-4 hover:bg-slate-50/60 dark:hover:bg-white/[0.03] transition-colors"
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 hover:bg-slate-50/60 dark:hover:bg-white/[0.03] transition-colors"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
                     <div
                       className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
                         isIncome
@@ -1420,9 +1423,9 @@ export function TransactionsClientView({
                       )}
                     </div>
 
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
+                        <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words sm:truncate">
                           {tx.description}
                         </h4>
                         {/^(Pago Mínimo|Pago Total del Mes|Pago Deuda Total|Abono Personalizado|Abono a tarjeta|Pago extracto)/i.test(
@@ -1454,23 +1457,25 @@ export function TransactionsClientView({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1 sm:mt-0.5">
                         <span>{tx.transaction_date}</span>
-                        <span>•</span>
-                        <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
-                          {category?.name || "Sin categoría"}
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8]">
-                          {isCredit ? <CreditCard className="w-3 h-3" /> : <Wallet className="w-3 h-3" />}
-                          <span>{account?.name || "Cuenta desconocida"}</span>
-                        </span>
+                        <span className="hidden sm:inline">•</span>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                          <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
+                            {category?.name || "Sin categoría"}
+                          </span>
+                          <span>•</span>
+                          <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8]">
+                            {isCredit ? <CreditCard className="w-3 h-3" /> : <Wallet className="w-3 h-3" />}
+                            <span>{account?.name || "Cuenta desconocida"}</span>
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <div className="text-right">
+                  <div className="flex items-center justify-between sm:justify-end gap-3 pt-2.5 sm:pt-0 border-t border-slate-100 dark:border-white/[0.06] sm:border-t-0 flex-shrink-0">
+                    <div className="text-left sm:text-right">
                       <div
                         className={`text-base sm:text-lg font-heading font-extrabold tracking-tight ${
                           isIncome
@@ -1492,13 +1497,24 @@ export function TransactionsClientView({
                       ) : /^(Pago mínimo|Pago total del mes|Pago deuda total|Abono a tarjeta|Pago extracto)/i.test(
                           tx.description
                         ) && tx.notes ? (
-                        <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block truncate max-w-[220px]">
+                        <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block truncate max-w-[200px] sm:max-w-[220px]">
                           {tx.notes}
                         </span>
                       ) : null}
                     </div>
 
-                    <div className="flex items-center gap-1 border-l border-slate-200 dark:border-white/[0.08] pl-2 sm:pl-3">
+                    <div className="flex items-center gap-1 sm:border-l border-slate-200 dark:border-white/[0.08] sm:pl-3">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setViewingTransaction(tx)}
+                        title="Ver detalle de transacción"
+                        className="h-8 w-8 p-0 text-amber-600 hover:text-amber-700 dark:text-[#D4AF37] dark:hover:text-amber-300 hover:bg-amber-500/10 rounded-lg"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span className="sr-only">Ver detalle</span>
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -1529,6 +1545,14 @@ export function TransactionsClientView({
           </div>
         </div>
       )}
+
+      {/* Modal Flotante de Detalles (Solo Lectura) */}
+      <TransactionDetailsDialog
+        transaction={viewingTransaction}
+        account={viewingTransaction ? accountsMap.get(viewingTransaction.account_id) : undefined}
+        category={viewingTransaction ? categoriesMap.get(viewingTransaction.category_id) : undefined}
+        onClose={() => setViewingTransaction(null)}
+      />
 
       {/* Modal de Edición de Transacción */}
       <Dialog

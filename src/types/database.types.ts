@@ -223,6 +223,8 @@ export interface Database {
           closing_date: string
           due_date: string
           total_amount: number
+          installments_amount: number
+          management_fee_amount: number
           is_paid: boolean
           paid_at: string | null
           paid_amount: number | null
@@ -243,6 +245,8 @@ export interface Database {
           closing_date: string
           due_date: string
           total_amount?: number
+          installments_amount?: number
+          management_fee_amount?: number
           is_paid?: boolean
           paid_at?: string | null
           paid_amount?: number | null
@@ -263,6 +267,8 @@ export interface Database {
           closing_date?: string
           due_date?: string
           total_amount?: number
+          installments_amount?: number
+          management_fee_amount?: number
           is_paid?: boolean
           paid_at?: string | null
           paid_amount?: number | null
@@ -392,6 +398,8 @@ export interface Database {
           p_tx_description: string
           p_tx_notes: string | null
           p_stmt_notes: string | null
+          p_installments_amount?: number
+          p_management_fee_amount?: number
         }
         Returns: Database["public"]["Tables"]["credit_card_statements"]["Row"]
       }

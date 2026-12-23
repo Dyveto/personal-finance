@@ -1764,6 +1764,42 @@ Task: Auditoría final de calidad y seguridad financiera en rama `develop`:
    - `npm run build` -> PASS (14 rutas compiladas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (Tarjetas Móviles de Transacción, Modal Flotante de Detalles Solo Lectura y Animación Móvil)
+Task: Implementada la mejora de tarjetas móviles y modal flotante de detalles de transacción en la rama `develop`:
+1. Plan Ejecutado:
+   - Orden exacto de acciones en cada tarjeta/fila de `TransactionsClientView.tsx`: (1) Ver detalle (`Eye`), (2) Editar (`Pencil`), (3) Eliminar (`Trash2`); sin apertura accidental al tocar el cuerpo de la tarjeta.
+   - Layout móvil responsivo: ícono ingreso/egreso dentro del bloque superior, descripción a lo ancho (`break-words sm:truncate`), fecha y categoría/cuenta apiladas, monto en `COP` anclado abajo junto a la barra de acciones.
+   - Creado componente `src/features/transactions/components/TransactionDetailsDialog.tsx` en modo estrictamente solo lectura (descripción completa, fecha/hora `America/Bogota`, cuenta, categoría, tipo/estado, desglose `4×1000`, notas completas con estado vacío claro, cierre con `X` o backdrop).
+   - Añadida animación exclusiva móvil en `src/app/globals.css` (`@media (max-width: 767px)`): caída corta de entrada (`160ms`) y salida hacia abajo (`130ms`), respetando `prefers-reduced-motion` y sin caída vertical en escritorio.
+2. Archivos Modificados / Creados:
+   - `src/features/transactions/components/TransactionDetailsDialog.tsx`
+   - `src/features/transactions/components/TransactionsClientView.tsx`
+   - `src/app/globals.css`
+3. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 367 pruebas unitarias).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB, BACKEND, FRONTEND & QA TEAM (Cuota de Manejo Explícita e Idempotente en Extractos al Corte)
+Task: Integrada la cuota de manejo como componente explícito en el extracto al corte, sin duplicación, con desglose en UI y pruebas unitarias en `develop`:
+1. Base de Datos (`20260407000000_statement_management_fee_component.sql` & `database.types.ts`):
+   - Añadidas columnas `installments_amount NUMERIC(12,2)` y `management_fee_amount NUMERIC(12,2)` en `public.credit_card_statements` con `CHECK >= 0` y backfill seguro.
+   - Actualizada la RPC `pay_credit_card_statement_atomic` para persistir el desglose explícito y aplicada en Supabase remoto (`NOTIFY pgrst, 'reload schema';`).
+2. Backend (`src/lib/finance/statement-payments.ts` & `src/features/credit-cards/actions/statement-actions.ts`):
+   - Implementada función pura idempotente `buildStatementCycleSummaries(...)` que agrupa compras (1 cuota y diferidas) y evalúa una única vez por `(tarjeta, mes)` la cuota de manejo (`fixed_monthly`, `only_on_use`, `exempt_if_used`, `exempt`), incluso si el ciclo actual tiene 0 compras pero cuota fija/por inactividad.
+   - `markExtractAsPaid` persiste `installments_amount`, `management_fee_amount` y `total_amount` coherentes con el pago y la reversión atómica.
+3. Frontend (`InstallmentProjectionsCard.tsx` & `PayStatementDialog.tsx`):
+   - Muestra el desglose separado (`Compras / cuotas` vs. `Cuota de manejo`) tanto en extractos pendientes como en el historial de pagados y en el resumen del modal de pago.
+4. Pruebas y Gate Obligatorio (código de salida `0`):
+   - Ampliado `tests/unit/management-fee.test.ts` (3 nuevos tests: idempotencia al corte, ciclo sin compras con `fixed_monthly`, `only_on_use` vs `exempt`).
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 370 pruebas unitarias).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
 ---
 
 # 10. FINAL RELEASE GATE
