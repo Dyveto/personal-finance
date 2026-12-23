@@ -1,6 +1,7 @@
 import {
   roundMoney,
   addMoney,
+  subtractMoney,
   compareMoney,
 } from "./money";
 import {
@@ -37,7 +38,15 @@ export interface StatementPaymentCalculationResult {
    */
   minimumPayment: string;
   /**
-   * Monto del pago total en COP (igual a la deuda total de la tarjeta).
+   * Monto del pago total del extracto del mes en COP (compras a 1 cuota + cuotas del mes + cuota de manejo si aplica, topado a la deuda total).
+   */
+  statementTotalPayment: string;
+  /**
+   * Monto de la deuda total acumulada de la tarjeta en COP.
+   */
+  fullDebtPayment: string;
+  /**
+   * Alias de compatibilidad para deuda total / pago total en COP.
    */
   fullPayment: string;
   /**
@@ -64,9 +73,10 @@ export interface StatementPaymentCalculationResult {
 
 /**
  * Calcula con precisión decimal estricta en COP las opciones de pago para un extracto de tarjeta:
- * 1. Pago mínimo: cuotas del mes + cuota de manejo aplicable (topado a la deuda total de la tarjeta).
- * 2. Pago total: deuda total acumulada de la tarjeta.
- * 3. Máximo permitido: nunca puede superar la deuda total acumulada de la tarjeta.
+ * 1. Pago mínimo: cuotas del mes (incluidas compras a 1 cuota) + cuota de manejo aplicable (topado a la deuda total).
+ * 2. Total del mes (`statementTotalPayment`): total del extracto del período + cuota de manejo (topado a la deuda total).
+ * 3. Deuda total (`fullDebtPayment` / `fullPayment`): deuda total acumulada de la tarjeta.
+ * 4. Máximo permitido: nunca puede superar la deuda total acumulada de la tarjeta.
  */
 export function calculateStatementPaymentOptions(
   input: StatementPaymentCalculationInput
@@ -95,25 +105,31 @@ export function calculateStatementPaymentOptions(
     }
   }
 
-  // 2. Calcular pago mínimo: cuotas del mes + cuota de manejo aplicada
+  // 2. Calcular pago mínimo y total del mes: cuotas del mes + cuota de manejo aplicada
   const rawMinimum = addMoney(installmentsTotal, feeApplied);
 
-  // El pago mínimo nunca puede exceder la deuda total de la tarjeta
-  // Si la tarjeta no tiene deuda, el mínimo es 0.00
+  // El pago mínimo y el total del mes nunca pueden exceder la deuda total de la tarjeta
   let minimumPayment: string;
+  let statementTotalPayment: string;
   if (!hasDebt) {
     minimumPayment = "0.00";
+    statementTotalPayment = "0.00";
   } else if (compareMoney(rawMinimum, cardDebt) > 0) {
     minimumPayment = cardDebt;
+    statementTotalPayment = cardDebt;
   } else if (compareMoney(rawMinimum, "0.00") <= 0) {
-    // Si no había cuotas en el mes pero hay deuda en la tarjeta, el mínimo se establece en la deuda o un mínimo razonable
+    // Tarjeta sin cuotas en el mes pero con saldo pendiente acumulado
     minimumPayment = cardDebt;
+    statementTotalPayment = cardDebt;
   } else {
     minimumPayment = rawMinimum;
+    statementTotalPayment = rawMinimum;
   }
 
   return {
     minimumPayment,
+    statementTotalPayment,
+    fullDebtPayment: cardDebt,
     fullPayment: cardDebt,
     maxAllowedPayment: cardDebt,
     managementFeeApplied: feeApplied,
@@ -154,5 +170,60 @@ export function validateCustomPaymentAmount(
   return {
     isValid: true,
     normalizedAmount: amountStr,
+  };
+}
+
+export interface CustomPaymentAllocationCandidate {
+  id: string;
+  amount: number | string;
+  transaction_date: string;
+  is_installment: boolean;
+  installment_count: number;
+}
+
+/**
+ * Asigna un abono personalizado (`custom_payment`) de forma determinista sin marcar
+ * como pagadas cuotas o compras cubiertas solo parcialmente:
+ * Orden de prelación:
+ * 1. Cuota de manejo del período (si aplica).
+ * 2. Compras a 1 cuota del período (de más antigua a más reciente).
+ * 3. Últimas cuotas de compras diferidas del período (de más antigua a más reciente).
+ */
+export function allocateCustomPaymentDeterministically(input: {
+  customAmount: number | string;
+  managementFeeApplied?: number | string;
+  candidates: CustomPaymentAllocationCandidate[];
+}): { coveredTransactionIds: string[]; remainingBudget: string } {
+  let budget = roundMoney(Math.max(0, Number(input.customAmount ?? 0)));
+  const fee = roundMoney(Math.max(0, Number(input.managementFeeApplied ?? 0)));
+
+  if (compareMoney(fee, "0.00") > 0) {
+    if (compareMoney(budget, fee) >= 0) {
+      budget = subtractMoney(budget, fee);
+    } else {
+      return { coveredTransactionIds: [], remainingBudget: "0.00" };
+    }
+  }
+
+  const sorted = [...input.candidates].sort((a, b) => {
+    const aIsOne = !a.is_installment || a.installment_count <= 1 ? 0 : 1;
+    const bIsOne = !b.is_installment || b.installment_count <= 1 ? 0 : 1;
+    if (aIsOne !== bIsOne) return aIsOne - bIsOne;
+    return a.transaction_date.localeCompare(b.transaction_date);
+  });
+
+  const coveredTransactionIds: string[] = [];
+  for (const tx of sorted) {
+    const txAmount = roundMoney(tx.amount);
+    if (compareMoney(txAmount, "0.00") <= 0) continue;
+    if (compareMoney(budget, txAmount) >= 0) {
+      coveredTransactionIds.push(tx.id);
+      budget = subtractMoney(budget, txAmount);
+    }
+  }
+
+  return {
+    coveredTransactionIds,
+    remainingBudget: budget,
   };
 }

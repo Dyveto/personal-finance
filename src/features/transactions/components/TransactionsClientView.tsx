@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -1420,10 +1421,27 @@ export function TransactionsClientView({
                     </div>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
                           {tx.description}
                         </h4>
+                        {/^(Pago Mínimo|Pago Total del Mes|Pago Deuda Total|Abono Personalizado|Abono a tarjeta|Pago extracto)/i.test(
+                          tx.description
+                        ) && (
+                          <Link
+                            href="/credit-cards"
+                            title="Ver extracto y trazabilidad en Tarjetas de Crédito"
+                            className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981] text-[10px] font-bold tracking-wide uppercase flex-shrink-0 hover:bg-emerald-500/25 transition-colors"
+                          >
+                            {/^Pago mínimo/i.test(tx.description)
+                              ? "Pago Mínimo TC"
+                              : /^Pago deuda total/i.test(tx.description)
+                                ? "Deuda Total TC"
+                                : /^Abono/i.test(tx.description)
+                                  ? "Abono TC"
+                                  : "Pago Tarjeta"}
+                          </Link>
+                        )}
                         {tx.is_installment && tx.installment_count > 1 && (
                           <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-700 dark:text-[#D4AF37] text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
                             {tx.installment_count} cuotas
@@ -1470,6 +1488,12 @@ export function TransactionsClientView({
                       ) : tx.is_installment && tx.installment_count > 1 ? (
                         <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
                           Diferido mensual
+                        </span>
+                      ) : /^(Pago mínimo|Pago total del mes|Pago deuda total|Abono a tarjeta|Pago extracto)/i.test(
+                          tx.description
+                        ) && tx.notes ? (
+                        <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block truncate max-w-[220px]">
+                          {tx.notes}
                         </span>
                       ) : null}
                     </div>

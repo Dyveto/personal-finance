@@ -1588,19 +1588,193 @@ Task: Corregido el bug de descuadre de saldo al editar una transacción y cambia
    - `npm run build` -> PASS (14 rutas compiladas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - DB AGENT (Esquema de Pagos de Tarjetas, Tipos de Pago Ampliados y Reversión Atómica)
+Task: Revisado y ajustado el esquema de tarjetas de crédito, cuotas (incluyendo compras a 1 cuota), pagos/abonos y transacciones en Supabase PostgreSQL:
+1. Plan Ejecutado:
+   - Verificadas restricciones de cuotas (`transactions_installment_rules`: `installment_count >= 1 AND is_installment = (installment_count > 1)`).
+   - Ampliado `payment_type` en `public.credit_card_statements` y `StatementPaymentType` en `src/types/database.types.ts`.
+   - Añadida columna de trazabilidad `payment_four_per_thousand_amount NUMERIC(12,2)` e índice parcial `statements_payment_tx_idx`.
+   - Implementada función RPC transaccional `revert_statement_payment_atomic(p_statement_id UUID)` con `SECURITY DEFINER`, `SET search_path = ''`, verificación estricta de `auth.uid()` y bloqueo `FOR UPDATE`.
+2. Archivos Creados y Modificados:
+   - `supabase/migrations/20260405000000_credit_card_payment_types_and_atomic_reversal.sql`
+   - `database/migrations/20260405000000_credit_card_payment_types_and_atomic_reversal.sql`
+   - `src/types/database.types.ts` (tipos `StatementPaymentType`, columna `payment_four_per_thousand_amount` y firma RPC `revert_statement_payment_atomic`)
+3. Contratos Públicos:
+   - `StatementPaymentType`: `'minimum' | 'statement_total' | 'full_debt' | 'custom_payment' | 'full' | 'custom'`
+   - RPC `public.revert_statement_payment_atomic(p_statement_id UUID)`: Revierte atómicamente el extracto a pendiente y elimina la transacción vinculada (`payment_transaction_id`), restaurando automáticamente el saldo de la cuenta origen (incluido `4x1000`) y la deuda en tarjeta.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Pagos Flexibles de Tarjeta de Crédito, Compras a 1 Cuota y Reversión Atómica)
+Task: Implementada la lógica completa de pagos de tarjeta de crédito y sincronización con Transacciones:
+1. Plan Ejecutado:
+   - Ampliado `StatementPaymentTypeSchema` en `src/lib/validations/finance.ts` para soportar `minimum`, `statement_total`, `full_debt`, `custom_payment` (y alias `full`, `custom`).
+   - Actualizado `calculateStatementPaymentOptions` en `src/lib/finance/statement-payments.ts` exponiendo `statementTotalPayment` y `fullDebtPayment`, incluyendo compras a 1 cuota, cuota de manejo y tope estricto en deuda total.
+   - Actualizado `markExtractAsPaid` en `src/features/credit-cards/actions/statement-actions.ts` para liquidar compras a 1 cuota y cuotas del período (o todas las compras pendientes en `full_debt`), validar saldo suficiente con `4x1000`, registrar la transacción con descripción por tipo de pago y guardar `payment_four_per_thousand_amount`.
+   - Actualizado `revertStatementPayment` para invocar la RPC atómica `revert_statement_payment_atomic` en PostgreSQL (con fallback determinístico para mocks de pruebas) y restaurar estado pendiente de compras a 1 cuota y cuotas.
+2. Pruebas y Verificación:
+   - Ampliado `tests/unit/statement-payments.test.ts` cubriendo compras a 1 cuota, `statement_total`, `full_debt`, ceros/negativos, sobrepago, centavos COP y tarjetas sin cuotas del mes.
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (25 suites, 361 pruebas pasando).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Pagos de Tarjetas, Compras a 1 Cuota y Trazabilidad en Transacciones)
+Task: Actualizada la interfaz de Tarjetas de Crédito y Transacciones:
+1. Plan Ejecutado:
+   - Incluidas las compras a 1 cuota en las proyecciones de tarjetas en `src/app/(dashboard)/credit-cards/page.tsx` y `src/app/(dashboard)/page.tsx`.
+   - Ampliado `PayStatementDialog.tsx` con selector de 4 modalidades (`minimum`, `statement_total`, `full_debt`, `custom_payment` con tope en deuda total), indicador `4x1000` en el selector de cuenta origen, desglose en tiempo real y soporte `max-h-[90vh] overflow-y-auto`.
+   - Actualizado `InstallmentProjectionsCard.tsx` para etiquetar compras a `(1 cuota)` vs `(Cuota X/Y)` y mostrar estado `Pendiente`, `Pagada` o `Abono parcial` por cuota.
+   - Actualizado `TransactionsClientView.tsx` con badge de modalidad de pago a tarjeta (`Pago Mínimo TC`, `Deuda Total TC`, `Abono TC`, `Pago Tarjeta`) con enlace directo de trazabilidad a `/credit-cards`.
+2. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría de Pagos de Tarjeta, 1 Cuota, 4x1000 y RLS)
+Task: Auditoría integral de la implementación de DB, Backend y Frontend para pagos de tarjeta de crédito en la rama `develop`:
+1. Plan Ejecutado:
+   - Ampliada la suite `tests/unit/statement-payments.test.ts` cubriendo:
+     - Liquidación `full_debt` marcando todas las compras pendientes (1 cuota y diferidas) como pagadas y reduciendo la deuda a 0.
+     - `custom_payment` parcial (sin marcar cuotas como pagadas) y rechazo de sobrepago (`> deuda total`).
+     - Débito en cuenta origen con `4x1000`, rechazo por saldo insuficiente y reversión atómica.
+     - Aislamiento RLS / ownership: rechazo inmediato ante tarjeta ajena, cuenta origen ajena o extracto ajeno.
+   - Ejecutado Gate Obligatorio completo con código de salida `0`.
+2. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores, `strict: true`).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 365 pruebas unitarias al 100%).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (UI de Pagos de Tarjetas, Compras a 1 Cuota y Trazabilidad en Transacciones)
+Task: Actualizada la interfaz de Tarjetas de Crédito y Transacciones:
+1. Plan Ejecutado:
+   - Incluidas las compras a 1 cuota en las proyecciones de tarjetas en `src/app/(dashboard)/credit-cards/page.tsx` y `src/app/(dashboard)/page.tsx`.
+   - Ampliado `PayStatementDialog.tsx` con selector de 4 modalidades (`minimum`, `statement_total`, `full_debt`, `custom_payment` con tope en deuda total), indicador `4x1000` en el selector de cuenta origen, desglose en tiempo real y soporte `max-h-[90vh] overflow-y-auto`.
+   - Actualizado `InstallmentProjectionsCard.tsx` para etiquetar compras a `(1 cuota)` vs `(Cuota X/Y)` y mostrar estado `Pendiente`, `Pagada` o `Abono parcial` por cuota.
+   - Actualizado `TransactionsClientView.tsx` con badge de modalidad de pago a tarjeta (`Pago Mínimo TC`, `Deuda Total TC`, `Abono TC`, `Pago Tarjeta`) con enlace directo de trazabilidad a `/credit-cards`.
+2. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría de Pagos de Tarjeta, 1 Cuota, 4x1000 y RLS)
+Task: Auditoría integral de la implementación de DB, Backend y Frontend para pagos de tarjeta de crédito en la rama `develop`:
+1. Plan Ejecutado:
+   - Ampliada la suite `tests/unit/statement-payments.test.ts` cubriendo:
+     - Liquidación `full_debt` marcando todas las compras pendientes (1 cuota y diferidas) como pagadas y reduciendo la deuda a 0.
+     - `custom_payment` parcial (sin marcar cuotas como pagadas) y rechazo de sobrepago (`> deuda total`).
+     - Débito en cuenta origen con `4x1000`, rechazo por saldo insuficiente y reversión atómica.
+     - Aislamiento RLS / ownership: rechazo inmediato ante tarjeta ajena, cuenta origen ajena o extracto ajeno.
+   - Ejecutado Gate Obligatorio completo con código de salida `0`.
+2. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores, `strict: true`).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 365 pruebas unitarias al 100%).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Auditoría Completa de Esquema y RPC Transaccional pay_credit_card_statement_atomic)
+Task: Auditado el esquema de Supabase PostgreSQL y completado soporte transaccional ACID para aplicar y revertir pagos de tarjeta de crédito:
+1. Plan Ejecutado:
+   - Verificados nombres reales de tablas y columnas: `public.accounts` (`has_four_per_thousand`, `current_balance NUMERIC(12,2)`), `public.transactions` (`installment_count >= 1`, `is_installment = (installment_count > 1)`, `is_paid`, `four_per_thousand_amount NUMERIC(12,2)`), `public.credit_card_statements` (`payment_type`, `paid_amount NUMERIC(12,2)`, `payment_account_id`, `payment_transaction_id`, `payment_four_per_thousand_amount NUMERIC(12,2)`).
+   - Creada migración idempotente `20260406000000_atomic_pay_credit_card_statement.sql` con función RPC transaccional `pay_credit_card_statement_atomic(...)` (`SECURITY DEFINER`, `SET search_path = ''`, validación estricta de `auth.uid()`, bloqueo `FOR UPDATE` en tarjeta y cuenta origen, validación de saldo `abono + 4x1000`, inserción de transacción de egreso vinculada, marcado de cuotas 1 y N, y sincronización vía triggers).
+   - Actualizado `src/types/database.types.ts` y desplegada la migración en Supabase remoto (`NOTIFY pgrst, 'reload schema';`).
+2. Contratos Exactos Documentados:
+   - RPC `public.pay_credit_card_statement_atomic(...) -> credit_card_statements`
+   - RPC `public.revert_statement_payment_atomic(p_statement_id UUID) -> credit_card_statements`
+   - `StatementPaymentType`: `'minimum' | 'statement_total' | 'full_debt' | 'custom_payment' | 'full' | 'custom'`
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Motor Determinista de Liquidación, RPC Transaccional y Trazabilidad de Pagos)
+Task: Refinado el motor de pagos de tarjeta de crédito y su sincronización con Transactions:
+1. Asignación Determinista en `custom_payment`:
+   - Implementada función pura `allocateCustomPaymentDeterministically` en `src/lib/finance/statement-payments.ts` (prelación: cuota de manejo -> compras a 1 cuota por fecha -> últimas cuotas diferidas por fecha, sin marcar cuotas cubiertas parcialmente).
+2. Integración RPC ACID y Conceptos Específicos:
+   - `markExtractAsPaid` en `src/features/credit-cards/actions/statement-actions.ts` invoca `pay_credit_card_statement_atomic` en PostgreSQL y genera transacciones vinculadas con descripciones específicas por modalidad (`Pago mínimo - <Tarjeta>`, `Pago total del mes - <Tarjeta>`, `Pago deuda total - <Tarjeta>`, `Abono a tarjeta - <Tarjeta>`).
+3. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 365 pruebas unitarias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Acoplamiento Final UI de Pagos de Tarjeta, Bloqueos Preventivos y Trazabilidad)
+Task: Refinada la conexión UI al contrato completo del Backend:
+1. `PayStatementDialog.tsx`:
+   - Badge preventivo `Cobra 4x1000` junto al saldo disponible de la cuenta origen.
+   - Bloqueo de envío cuando falta cuenta origen, el monto es `<= 0`, excede la deuda total o el saldo es insuficiente (`< monto + 4x1000`).
+2. `InstallmentProjectionsCard.tsx`:
+   - Confirmación explícita de impacto al revertir pago (cuotas 1 y N vuelven a `Pendiente`, deuda restaurada y reembolso total incluyendo `4x1000`).
+3. `TransactionsClientView.tsx`:
+   - Renderizado de referencia/notas del pago a tarjeta junto al badge de modalidad y desglose `4x1000`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Final de Pagos de Tarjeta, Asignación Determinista, RLS y Gate de Producción)
+Task: Auditoría final de calidad y seguridad financiera en rama `develop`:
+1. Cobertura de Pruebas en Vitest (`tests/unit/statement-payments.test.ts` - 24 pruebas):
+   - Liquidación de compras a 1 cuota en `minimum`, `statement_total` y `full_debt`.
+   - Asignación determinista `allocateCustomPaymentDeterministically` (`cuota manejo -> 1 cuota -> diferido`) sin marcar cuotas parciales y con tope `<= deuda total`.
+   - Débito exacto en cuenta origen + `4×1000`, rechazo por saldo insuficiente, sobrepago, `0` y negativos.
+   - Consistencia de concepto en `transactions` (`Pago mínimo - <Tarjeta>`, etc.) y metadatos GMF.
+   - Reversión atómica restaurando cuotas, deuda y saldo + `4×1000`.
+2. Auditoría AppSec / RLS / IDOR:
+   - Verificado mediante `git grep` que `SUPABASE_SERVICE_ROLE_KEY` y `createAdminClient` no se utilizan en ninguna Server Action ni componente cliente.
+   - Verificado aislamiento estricto por `user_id = auth.uid()` / `supabase.auth.getUser()` en tarjeta de crédito, cuenta origen, extracto y RPCs `pay_credit_card_statement_atomic` y `revert_statement_payment_atomic`.
+   - Sin hallazgos residuales críticos ni altos en el flujo de pagos/transacciones (`SEC-005` permanece como deuda técnica documentada de dependencias Next 14).
+3. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 367 pruebas unitarias al 100%).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Acoplamiento Final UI de Pagos de Tarjeta, Bloqueos Preventivos y Trazabilidad)
+Task: Refinada la conexión UI al contrato completo del Backend:
+1. `PayStatementDialog.tsx`:
+   - Badge preventivo `Cobra 4x1000` junto al saldo disponible de la cuenta origen.
+   - Bloqueo de envío cuando falta cuenta origen, el monto es `<= 0`, excede la deuda total o el saldo es insuficiente (`< monto + 4x1000`).
+2. `InstallmentProjectionsCard.tsx`:
+   - Confirmación explícita de impacto al revertir pago (cuotas 1 y N vuelven a `Pendiente`, deuda restaurada y reembolso total incluyendo `4x1000`).
+3. `TransactionsClientView.tsx`:
+   - Renderizado de referencia/notas del pago a tarjeta junto al badge de modalidad y desglose `4x1000`.
+4. Verificación:
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT & SECURITY AGENT (Auditoría Final de Pagos de Tarjeta, Asignación Determinista, RLS y Gate de Producción)
+Task: Auditoría final de calidad y seguridad financiera en rama `develop`:
+1. Cobertura de Pruebas en Vitest (`tests/unit/statement-payments.test.ts` - 24 pruebas):
+   - Liquidación de compras a 1 cuota en `minimum`, `statement_total` y `full_debt`.
+   - Asignación determinista `allocateCustomPaymentDeterministically` (`cuota manejo -> 1 cuota -> diferido`) sin marcar cuotas parciales y con tope `<= deuda total`.
+   - Débito exacto en cuenta origen + `4×1000`, rechazo por saldo insuficiente, sobrepago, `0` y negativos.
+   - Consistencia de concepto en `transactions` (`Pago mínimo - <Tarjeta>`, etc.) y metadatos GMF.
+   - Reversión atómica restaurando cuotas, deuda y saldo + `4×1000`.
+2. Auditoría AppSec / RLS / IDOR:
+   - Verificado mediante `git grep` que `SUPABASE_SERVICE_ROLE_KEY` y `createAdminClient` no se utilizan en ninguna Server Action ni componente cliente.
+   - Verificado aislamiento estricto por `user_id = auth.uid()` / `supabase.auth.getUser()` en tarjeta de crédito, cuenta origen, extracto y RPCs `pay_credit_card_statement_atomic` y `revert_statement_payment_atomic`.
+   - Sin hallazgos residuales críticos ni altos en el flujo de pagos/transacciones (`SEC-005` permanece como deuda técnica documentada de dependencias Next 14).
+3. Gate Obligatorio (código de salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores, 0 advertencias).
+   - `npm run test:run` -> PASS (25 suites, 367 pruebas unitarias al 100%).
+   - `npm run build` -> PASS (14 rutas compiladas).
+Handoff status: COMPLETED
+
 ---
 
 # 10. FINAL RELEASE GATE
 
-Release Status: UNBLOCKED / APPROVED (FULL SYSTEM RELEASE - v1.5.3 + Remediaciones SEC-001..SEC-004 + BUG-007 Atomic Update)
+Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + BUG-007 + Pagos Atómicos de Tarjeta & 1 Cuota)
 
 - [x] All implementation agents are COMPLETED.
-- [x] Security Agent skill formalized and financial AppSec audit completed.
-- [x] Security findings SEC-001, SEC-002, SEC-003, SEC-004 resolved and BUG-007 resolved & verified with 359 unit tests.
-- [x] SEC-005 cataloged as controlled technical debt.
-- [x] QA verification checklist is complete.
+- [x] Security Agent AppSec & RLS audit completed (0 `service_role` leaks, strict `auth.uid()` ownership).
+- [x] QA verification checklist is complete with 367 unit tests passing.
 - [x] All required commands return exit code 0 (`tsc`, `lint`, `vitest`, `build`).
 - [x] Final QA verdict is APPROVED.
 
 Final QA Verdict: APPROVED
-All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (359/359 tests), and Next.js production build.
+All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (367/367 tests), and Next.js production build on branch `develop`.

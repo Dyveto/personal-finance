@@ -25,12 +25,13 @@ export default async function CreditCardsPage() {
   const transactions = txRes.success && Array.isArray(txRes.data) ? txRes.data : [];
   const statements = statementsRes.success && Array.isArray(statementsRes.data) ? statementsRes.data : [];
 
-  const installmentPurchases = transactions.filter(
-    (tx) => tx.is_installment && tx.installment_count && tx.installment_count > 1
-  );
+  const cardPurchases = transactions.filter((tx) => {
+    if (tx.transaction_type !== "expense") return false;
+    return creditCards.some((c) => c.id === tx.account_id);
+  });
 
-  // Proyecciones mensuales calculadas a partir de compras a cuotas activas
-  const projections = installmentPurchases.flatMap((tx) => {
+  // Proyecciones mensuales calculadas a partir de compras a 1 cuota y compras diferidas en tarjetas
+  const projections = cardPurchases.flatMap((tx) => {
     const card = creditCards.find((c) => c.id === tx.account_id);
     if (!card || !card.closing_day || !card.payment_due_day) return [];
     return projectTransactionInstallments(tx, {

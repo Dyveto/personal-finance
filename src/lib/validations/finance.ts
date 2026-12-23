@@ -465,9 +465,13 @@ export type UpdateTransactionInput = z.infer<typeof UpdateTransactionSchema>;
 /**
  * Modalidades de pago de extracto de tarjeta de crédito.
  */
-export const StatementPaymentTypeSchema = z.enum(["minimum", "full", "custom"], {
-  message: "La modalidad de pago debe ser 'minimum', 'full' o 'custom'",
-});
+export const StatementPaymentTypeSchema = z.enum(
+  ["minimum", "statement_total", "full_debt", "custom_payment", "full", "custom"],
+  {
+    message:
+      "La modalidad de pago debe ser 'minimum', 'statement_total', 'full_debt', 'custom_payment', 'full' o 'custom'",
+  }
+);
 
 export type StatementPaymentType = z.infer<typeof StatementPaymentTypeSchema>;
 

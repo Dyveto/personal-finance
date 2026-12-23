@@ -283,19 +283,27 @@ export function InstallmentProjectionsCard({
                     </div>
                   </div>
 
-                  {/* Lista de cuotas diferidas */}
+                  {/* Lista de cuotas (incluidas compras a 1 cuota) */}
                   <div className="py-2.5 space-y-1.5 max-h-36 overflow-y-auto">
                     {group.items.map((item, idx) => (
                       <div
                         key={`${item.transactionId}-${idx}`}
-                        className="flex justify-between items-center text-xs py-1 border-b border-slate-200/50 dark:border-white/[0.04] last:border-0"
+                        className="flex justify-between items-center text-xs py-1 border-b border-slate-200/50 dark:border-white/[0.04] last:border-0 gap-2"
                       >
-                        <span className="text-slate-700 dark:text-[#CBD5E1] truncate max-w-[160px]">
-                          {item.description} (Cuota {item.installmentNumber}/{item.totalInstallments})
+                        <span className="text-slate-700 dark:text-[#CBD5E1] truncate max-w-[150px]">
+                          {item.description}{" "}
+                          {item.totalInstallments <= 1
+                            ? "(1 cuota)"
+                            : `(Cuota ${item.installmentNumber}/${item.totalInstallments})`}
                         </span>
-                        <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] text-[11px]">
-                          {formatMoneyCOP(item.amount)}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[9px] font-semibold">
+                            Pendiente
+                          </span>
+                          <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] text-[11px]">
+                            {formatMoneyCOP(item.amount)}
+                          </span>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -414,20 +422,39 @@ export function InstallmentProjectionsCard({
                                 Cuotas incluidas ({group.items.length})
                               </p>
                               <div className="divide-y divide-slate-200 dark:divide-white/[0.06]">
-                                {group.items.map((item, idx) => (
-                                  <div
-                                    key={`${item.transactionId}-${idx}`}
-                                    className="py-1.5 flex justify-between items-center text-xs"
-                                  >
-                                    <span className="text-slate-800 dark:text-[#F8FAFC] truncate max-w-[170px]">
-                                      {item.description} (Cuota {item.installmentNumber}/
-                                      {item.totalInstallments})
-                                    </span>
-                                    <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                                      {formatMoneyCOP(item.amount)}
-                                    </span>
-                                  </div>
-                                ))}
+                                {group.items.map((item, idx) => {
+                                  const isCustomPartial =
+                                    (statementRecord?.payment_type === "custom_payment" ||
+                                      statementRecord?.payment_type === "custom") &&
+                                    Number(statementRecord?.paid_amount || 0) < group.total;
+                                  return (
+                                    <div
+                                      key={`${item.transactionId}-${idx}`}
+                                      className="py-1.5 flex justify-between items-center text-xs gap-2"
+                                    >
+                                      <span className="text-slate-800 dark:text-[#F8FAFC] truncate max-w-[140px]">
+                                        {item.description}{" "}
+                                        {item.totalInstallments <= 1
+                                          ? "(1 cuota)"
+                                          : `(Cuota ${item.installmentNumber}/${item.totalInstallments})`}
+                                      </span>
+                                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                            isCustomPartial
+                                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                              : "bg-[#10B981]/15 text-emerald-700 dark:text-[#10B981]"
+                                          }`}
+                                        >
+                                          {isCustomPartial ? "Abono parcial" : "Pagada"}
+                                        </span>
+                                        <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                                          {formatMoneyCOP(item.amount)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
 
@@ -546,9 +573,9 @@ export function InstallmentProjectionsCard({
                   Efectos de la reversión:
                 </p>
                 <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-600 dark:text-[#94A3B8]">
-                  <li>El extracto volverá a quedar en estado <strong>Pendiente</strong>.</li>
+                  <li>El extracto y sus cuotas (incluidas compras a 1 cuota) volverán a estado <strong>Pendiente</strong>.</li>
                   <li>Se restaurará la deuda en la tarjeta por <strong>{formatMoneyCOP(statementToRevert.amount)}</strong>.</li>
-                  <li>Se reembolsará el dinero a la cuenta de débito si se registró un egreso.</li>
+                  <li>Se reembolsará el total debitado a la cuenta origen (incluido el <strong>4×1000</strong> si aplicó) y se eliminará la transacción vinculada.</li>
                 </ul>
               </div>
             </div>

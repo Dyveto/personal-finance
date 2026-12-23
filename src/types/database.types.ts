@@ -12,7 +12,13 @@ export type ManagementFeeType =
   | 'exempt_if_used'
   | 'exempt'
 
-export type StatementPaymentType = 'minimum' | 'full' | 'custom'
+export type StatementPaymentType =
+  | 'minimum'
+  | 'statement_total'
+  | 'full_debt'
+  | 'custom_payment'
+  | 'full'
+  | 'custom'
 
 export interface Database {
   public: {
@@ -224,6 +230,7 @@ export interface Database {
           minimum_payment: number | null
           payment_account_id: string | null
           payment_transaction_id: string | null
+          payment_four_per_thousand_amount: number | null
           notes: string | null
           created_at: string
           updated_at: string
@@ -243,6 +250,7 @@ export interface Database {
           minimum_payment?: number | null
           payment_account_id?: string | null
           payment_transaction_id?: string | null
+          payment_four_per_thousand_amount?: number | null
           notes?: string | null
           created_at?: string
           updated_at?: string
@@ -262,6 +270,7 @@ export interface Database {
           minimum_payment?: number | null
           payment_account_id?: string | null
           payment_transaction_id?: string | null
+          payment_four_per_thousand_amount?: number | null
           notes?: string | null
           created_at?: string
           updated_at?: string
@@ -358,6 +367,33 @@ export interface Database {
           p_notes: string | null
         }
         Returns: Database["public"]["Tables"]["transactions"]["Row"]
+      }
+      revert_statement_payment_atomic: {
+        Args: {
+          p_statement_id: string
+        }
+        Returns: Database["public"]["Tables"]["credit_card_statements"]["Row"]
+      }
+      pay_credit_card_statement_atomic: {
+        Args: {
+          p_credit_card_id: string
+          p_statement_month: string
+          p_closing_date: string
+          p_due_date: string
+          p_total_amount: number
+          p_paid_amount: number
+          p_minimum_payment: number
+          p_payment_type: string
+          p_payment_account_id: string | null
+          p_category_id: string | null
+          p_payment_date: string
+          p_gmf_amount: number
+          p_tx_ids_to_mark_paid: string[]
+          p_tx_description: string
+          p_tx_notes: string | null
+          p_stmt_notes: string | null
+        }
+        Returns: Database["public"]["Tables"]["credit_card_statements"]["Row"]
       }
     }
     Enums: {

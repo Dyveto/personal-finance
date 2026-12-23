@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   calculateStatementPaymentOptions,
   validateCustomPaymentAmount,
+  allocateCustomPaymentDeterministically,
 } from "@/lib/finance/statement-payments";
 import {
   markExtractAsPaid,
@@ -642,16 +643,16 @@ describe("Credit Card Statement Flexible Payments & Reversal", () => {
           update: mockUpdateCard,
         })
         .mockReturnValueOnce({
-          // 7. select card transactions to unmark
+          // 7. update statement to unpaid
+          update: mockUpdateStmt,
+        })
+        .mockReturnValueOnce({
+          // 8. select card transactions to unmark
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockResolvedValueOnce({ data: [], error: null }),
             }),
           }),
-        })
-        .mockReturnValueOnce({
-          // 8. update statement to unpaid
-          update: mockUpdateStmt,
         });
 
       const result = await revertStatementPayment({ statementId: validStmtId });
@@ -779,15 +780,7 @@ describe("Credit Card Statement Flexible Payments & Reversal", () => {
           }),
         })
         .mockReturnValueOnce({
-          // 7. select card transactions to unmark
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              eq: vi.fn().mockResolvedValueOnce({ data: [], error: null }),
-            }),
-          }),
-        })
-        .mockReturnValueOnce({
-          // 8. update statement to unpaid
+          // 7. update statement to unpaid
           update: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
@@ -800,6 +793,14 @@ describe("Credit Card Statement Flexible Payments & Reversal", () => {
               }),
             }),
           }),
+        })
+        .mockReturnValueOnce({
+          // 8. select card transactions to unmark
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ data: [], error: null }),
+            }),
+          }),
         });
 
       const result = await revertStatementPayment({ statementId: validStmtId });
@@ -809,6 +810,730 @@ describe("Credit Card Statement Flexible Payments & Reversal", () => {
       expect(newBankBalance).toBe(600400);
       // Restaura a la tarjeta de crédito únicamente los 100.000 COP abonados (0 + 100.000 = 100.000)
       expect(newCardBalance).toBe(100000);
+    });
+
+    it("should include 1-installment purchases in statement_total, mark them paid, and support full_debt payment", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const oneInstallmentTxId = "88888888-8888-4888-a888-888888888888";
+      const multiInstallmentTxId = "99999999-9999-4999-a999-999999999999";
+
+      const mockCard = {
+        id: validCardId,
+        user_id: "user-123",
+        name: "Nu",
+        account_type: "credit_card",
+        current_balance: 350000,
+        closing_day: 15,
+        payment_due_day: 5,
+        management_fee: 0,
+        management_fee_type: "exempt",
+        is_active: true,
+      };
+
+      const mockBank = {
+        id: validBankId,
+        user_id: "user-123",
+        name: "Bancolombia",
+        account_type: "bank",
+        current_balance: 1000000,
+        has_four_per_thousand: false,
+        is_active: true,
+      };
+
+      // Compras: 1 a una cuota ($50.000 en 2026-04) + 1 diferida a 3 cuotas ($300.000 total -> $100.000 en 2026-04)
+      const cardTransactions = [
+        {
+          id: oneInstallmentTxId,
+          account_id: validCardId,
+          description: "Café 1 cuota",
+          amount: 50000,
+          transaction_type: "expense",
+          transaction_date: "2026-04-02",
+          is_installment: false,
+          installment_count: 1,
+          is_paid: false,
+        },
+        {
+          id: multiInstallmentTxId,
+          account_id: validCardId,
+          description: "Compra 3 cuotas",
+          amount: 300000,
+          transaction_type: "expense",
+          transaction_date: "2026-04-05",
+          is_installment: true,
+          installment_count: 3,
+          is_paid: false,
+        },
+      ];
+
+      let markedPaidIds: string[] = [];
+      let newCardBalance: number | undefined;
+      let newBankBalance: number | undefined;
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockCard, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockBank, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ data: cardTransactions, error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          // Mark 1-installment tx as paid
+          update: vi.fn().mockReturnValue({
+            in: vi.fn().mockImplementation((_col: string, ids: string[]) => {
+              markedPaidIds = ids;
+              return {
+                eq: vi.fn().mockResolvedValueOnce({ error: null }),
+              };
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          // Upsert statement
+          upsert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({
+                data: {
+                  id: validStmtId,
+                  account_id: validCardId,
+                  statement_month: "2026-04",
+                  paid_amount: 150000,
+                  payment_type: "statement_total",
+                  is_paid: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          // Update card balance (350,000 - 150,000 = 200,000)
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newCardBalance = payload.current_balance;
+            return {
+              eq: vi.fn().mockReturnValue({
+                eq: vi.fn().mockResolvedValueOnce({ error: null }),
+              }),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          // Update bank balance (1,000,000 - 150,000 = 850,000)
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newBankBalance = payload.current_balance;
+            return {
+              eq: vi.fn().mockReturnValue({
+                eq: vi.fn().mockResolvedValueOnce({ error: null }),
+              }),
+            };
+          }),
+        })
+        .mockReturnValueOnce({
+          // Select categories
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                limit: vi.fn().mockResolvedValueOnce({
+                  data: [{ id: "cat-1", name: "Otros gastos" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          // Insert payment tx
+          insert: vi.fn().mockResolvedValueOnce({ error: null }),
+        });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "statement_total",
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.amountPaid).toBe(150000); // 50,000 (1 cuota) + 100,000 (cuota 1/3)
+        expect(markedPaidIds).toEqual([oneInstallmentTxId]); // Solo la compra a 1 cuota se marca is_paid=true
+        expect(newCardBalance).toBe(200000);
+        expect(newBankBalance).toBe(850000);
+      }
+    });
+
+    it("should reject zero, negative, and overpayment amounts, and handle card without period installments", async () => {
+      expect(validateCustomPaymentAmount(0, 500000).isValid).toBe(false);
+      expect(validateCustomPaymentAmount(-1000, 500000).isValid).toBe(false);
+      expect(validateCustomPaymentAmount(500000.01, 500000).isValid).toBe(false);
+
+      // Tarjeta sin cuotas en el mes pero con deuda acumulada
+      const noInstallmentsOptions = calculateStatementPaymentOptions({
+        periodInstallmentsTotal: 0,
+        totalCardDebt: 120000.55,
+        managementFeeAmount: 0,
+        managementFeeType: "exempt",
+      });
+
+      expect(noInstallmentsOptions.minimumPayment).toBe("120000.55");
+      expect(noInstallmentsOptions.statementTotalPayment).toBe("120000.55");
+      expect(noInstallmentsOptions.fullDebtPayment).toBe("120000.55");
+    });
+
+    it("should liquidate all pending transactions (1-installment + multi-installment) and reduce card debt to 0 on full_debt with 4x1000", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const oneInstallmentTxId = "88888888-8888-4888-a888-888888888888";
+      const multiInstallmentTxId = "99999999-9999-4999-a999-999999999999";
+
+      const mockCard = {
+        id: validCardId,
+        user_id: "user-123",
+        name: "Nu",
+        account_type: "credit_card",
+        current_balance: 250000,
+        closing_day: 15,
+        payment_due_day: 5,
+        management_fee: 0,
+        management_fee_type: "exempt",
+        is_active: true,
+      };
+
+      const mockTaxedBank = {
+        id: validBankId,
+        user_id: "user-123",
+        name: "Nu Ahorros",
+        account_type: "bank",
+        current_balance: 500000,
+        has_four_per_thousand: true,
+        is_active: true,
+      };
+
+      const cardTransactions = [
+        {
+          id: oneInstallmentTxId,
+          account_id: validCardId,
+          description: "Cena 1 cuota",
+          amount: 50000,
+          transaction_type: "expense",
+          transaction_date: "2026-04-02",
+          is_installment: false,
+          installment_count: 1,
+          is_paid: false,
+        },
+        {
+          id: multiInstallmentTxId,
+          account_id: validCardId,
+          description: "Celular 3 cuotas",
+          amount: 300000,
+          transaction_type: "expense",
+          transaction_date: "2026-03-05",
+          is_installment: true,
+          installment_count: 3,
+          is_paid: false,
+        },
+      ];
+
+      let markedPaidIds: string[] = [];
+      let newCardBalance: number | undefined;
+      let newBankBalance: number | undefined;
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockCard, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockTaxedBank, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ data: cardTransactions, error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            in: vi.fn().mockImplementation((_col: string, ids: string[]) => {
+              markedPaidIds = ids;
+              return { eq: vi.fn().mockResolvedValueOnce({ error: null }) };
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          upsert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({
+                data: {
+                  id: validStmtId,
+                  account_id: validCardId,
+                  statement_month: "2026-04",
+                  paid_amount: 250000,
+                  payment_type: "full_debt",
+                  is_paid: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newCardBalance = payload.current_balance;
+            return { eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }) };
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newBankBalance = payload.current_balance;
+            return { eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }) };
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                limit: vi.fn().mockResolvedValueOnce({
+                  data: [{ id: "cat-1", name: "Otros gastos" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          insert: vi.fn().mockResolvedValueOnce({ error: null }),
+        });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "full_debt",
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.amountPaid).toBe(250000);
+        expect(markedPaidIds).toEqual([oneInstallmentTxId, multiInstallmentTxId]);
+        expect(newCardBalance).toBe(0);
+        // 500,000 - (250,000 + 1,000 GMF) = 249,000
+        expect(newBankBalance).toBe(249000);
+      }
+    });
+
+    it("should process partial custom_payment without marking period installments as paid", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const oneInstallmentTxId = "88888888-8888-4888-a888-888888888888";
+
+      const mockCard = {
+        id: validCardId,
+        user_id: "user-123",
+        name: "Nu",
+        account_type: "credit_card",
+        current_balance: 200000,
+        closing_day: 15,
+        payment_due_day: 5,
+        management_fee: 0,
+        management_fee_type: "exempt",
+        is_active: true,
+      };
+
+      const mockBank = {
+        id: validBankId,
+        user_id: "user-123",
+        name: "Bancolombia",
+        account_type: "bank",
+        current_balance: 500000,
+        has_four_per_thousand: false,
+        is_active: true,
+      };
+
+      const cardTransactions = [
+        {
+          id: oneInstallmentTxId,
+          account_id: validCardId,
+          description: "Compra 1 cuota",
+          amount: 200000,
+          transaction_type: "expense",
+          transaction_date: "2026-04-02",
+          is_installment: false,
+          installment_count: 1,
+          is_paid: false,
+        },
+      ];
+
+      let newCardBalance: number | undefined;
+      let newBankBalance: number | undefined;
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockCard, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockBank, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ data: cardTransactions, error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          upsert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({
+                data: {
+                  id: validStmtId,
+                  account_id: validCardId,
+                  statement_month: "2026-04",
+                  paid_amount: 80000,
+                  payment_type: "custom_payment",
+                  is_paid: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newCardBalance = payload.current_balance;
+            return { eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }) };
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockImplementation((payload: { current_balance: number }) => {
+            newBankBalance = payload.current_balance;
+            return { eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }) };
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                limit: vi.fn().mockResolvedValueOnce({
+                  data: [{ id: "cat-1", name: "Otros gastos" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          insert: vi.fn().mockResolvedValueOnce({ error: null }),
+        });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "custom_payment",
+        amount: 80000,
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.amountPaid).toBe(80000);
+        expect(result.data.updatedTransactionsCount).toBe(0); // Parcial: no marca la compra como pagada
+        expect(newCardBalance).toBe(120000);
+        expect(newBankBalance).toBe(420000);
+      }
+    });
+
+    it("should enforce RLS/ownership: reject payment when credit card belongs to another user", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      mockFrom.mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({ data: null, error: { message: "Row not found" } }),
+            }),
+          }),
+        }),
+      });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "statement_total",
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("Credit card account not found or access denied");
+      }
+    });
+
+    it("should enforce RLS/ownership: reject payment when origin payment account belongs to another user", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const mockCard = {
+        id: validCardId,
+        user_id: "user-123",
+        name: "Nu",
+        account_type: "credit_card",
+        current_balance: 100000,
+        closing_day: 15,
+        payment_due_day: 5,
+        is_active: true,
+      };
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockCard, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: null, error: { message: "Row not found" } }),
+              }),
+            }),
+          }),
+        });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "statement_total",
+      });
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toContain("Payment account not found or access denied");
+      }
+    });
+
+    it("should allocate custom_payment deterministically (management fee -> 1-installment -> multi-installment) without marking partial items", () => {
+      const allocation = allocateCustomPaymentDeterministically({
+        customAmount: 80000,
+        managementFeeApplied: 12000,
+        candidates: [
+          {
+            id: "tx-multi",
+            amount: 50000,
+            transaction_date: "2026-04-01",
+            is_installment: true,
+            installment_count: 3,
+          },
+          {
+            id: "tx-one-newer",
+            amount: 40000,
+            transaction_date: "2026-04-10",
+            is_installment: false,
+            installment_count: 1,
+          },
+          {
+            id: "tx-one-older",
+            amount: 35000,
+            transaction_date: "2026-04-03",
+            is_installment: false,
+            installment_count: 1,
+          },
+        ],
+      });
+
+      // 80,000 - 12,000 (cuota manejo) = 68,000 -> cubre tx-one-older (35,000), sobran 33,000 -> no alcanza para tx-one-newer (40,000) ni tx-multi (50,000)
+      expect(allocation.coveredTransactionIds).toEqual(["tx-one-older"]);
+      expect(allocation.remainingBudget).toBe("33000.00");
+    });
+
+    it("should generate payment-type specific transaction description (Pago mínimo - <Tarjeta>) and persist GMF metadata", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
+
+      const mockCard = {
+        id: validCardId,
+        user_id: "user-123",
+        name: "Nu",
+        account_type: "credit_card",
+        current_balance: 300000,
+        closing_day: 15,
+        payment_due_day: 5,
+        management_fee: 12000,
+        management_fee_type: "fixed_monthly",
+        is_active: true,
+      };
+
+      const mockTaxedBank = {
+        id: validBankId,
+        user_id: "user-123",
+        name: "Nu Ahorros",
+        account_type: "bank",
+        current_balance: 500000,
+        has_four_per_thousand: true,
+        is_active: true,
+      };
+
+      const oneInstallmentTxId = "88888888-8888-4888-a888-888888888888";
+      let insertedTxPayload: Record<string, unknown> | undefined;
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockCard, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({ data: mockTaxedBank, error: null }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({
+                data: [
+                  {
+                    id: oneInstallmentTxId,
+                    account_id: validCardId,
+                    description: "Supermercado",
+                    amount: 88000,
+                    transaction_type: "expense",
+                    transaction_date: "2026-04-02",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            in: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          upsert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({
+              single: vi.fn().mockResolvedValueOnce({
+                data: {
+                  id: validStmtId,
+                  account_id: validCardId,
+                  statement_month: "2026-04",
+                  paid_amount: 100000,
+                  payment_type: "minimum",
+                  is_paid: true,
+                },
+                error: null,
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockResolvedValueOnce({ error: null }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                limit: vi.fn().mockResolvedValueOnce({
+                  data: [{ id: "cat-1", name: "Otros gastos" }],
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+            insertedTxPayload = payload;
+            return Promise.resolve({ error: null });
+          }),
+        });
+
+      const result = await markExtractAsPaid({
+        statementMonth: "2026-04",
+        creditCardAccountId: validCardId,
+        paymentAccountId: validBankId,
+        paymentType: "minimum",
+      });
+
+      expect(result.success).toBe(true);
+      // 88,000 (1 cuota) + 12,000 (cuota manejo) = 100,000 base + 400 GMF = 100,400
+      expect(insertedTxPayload?.description).toBe("Pago mínimo - Nu (2026-04)");
+      expect(insertedTxPayload?.amount).toBe(100400);
+      expect(insertedTxPayload?.four_per_thousand_amount).toBe(400);
+      expect(insertedTxPayload?.is_four_per_thousand_applied).toBe(true);
     });
   });
 });

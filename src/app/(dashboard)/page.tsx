@@ -100,10 +100,10 @@ export default async function DashboardPage() {
       value: parseFloat(value.toFixed(2)),
     }));
 
-  // 3. Proyección de Compras Diferidas en Tarjetas de Crédito
+  // 3. Proyección de Compras (1 cuota y diferidas) en Tarjetas de Crédito
   const allProjections: ProjectedInstallment[] = [];
   for (const tx of transactions) {
-    if (tx.is_installment && tx.installment_count > 1) {
+    if (tx.transaction_type === "expense") {
       const card = accountsMap.get(tx.account_id);
       if (
         card &&
