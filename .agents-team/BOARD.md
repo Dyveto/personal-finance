@@ -2546,15 +2546,46 @@ Task: Verificada paridad, idempotencia, RLS y aplicación remota en `faqflrvvzfq
    - `npm run lint` -> PASS (0 errores).
 Handoff status: COMPLETED
 
+### 2026-12-23 - SECURITY & FRONTEND AGENTS (`SEC-004` CSP Google Fonts y Meta Tag PWA)
+Task: Resueltos errores de consola de CSP para Google Fonts y advertencia de deprecación PWA en `develop` (sin tocar `main`):
+1. `next.config.mjs` (`[SEC-004]`):
+   - Añadido `style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com;` y actualizado `style-src` + `font-src 'self' data: https://fonts.gstatic.com;` para permitir `@import` de Google Fonts en `globals.css` sin bloqueos.
+   - Restringido `'unsafe-eval'` en `script-src` únicamente a desarrollo (`NODE_ENV !== "production"`), manteniendo `frame-ancestors 'none'`, `X-Frame-Options: DENY` y `object-src 'none'`.
+2. `src/app/layout.tsx` (PWA):
+   - Reemplazado `appleWebApp.capable: true` (que emitía la etiqueta deprecada `apple-mobile-web-app-capable`) por `other: { "mobile-web-app-capable": "yes" }` conservando `statusBarStyle` y `title`, y manteniendo consistencia con `src/app/manifest.ts` y `public/manifest.json`.
+3. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 429 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND, BACKEND & QA AGENTS (Pulido UX de Formulario y Auditoría de Edición de Transferencias)
+Task: Ajustes de UX en `TransactionForm.tsx` / `CopCurrencyInput.tsx` y blindaje de edición de transferencias en `develop` (sin tocar `main`):
+1. Formulario (`TransactionForm.tsx` & `CopCurrencyInput.tsx`):
+   - Eliminada redundancia de `COP` dejando una única referencia limpia dentro del campo de monto (`CopCurrencyInput` con prop opcional `showCurrencyCode`).
+   - Selector de fecha alineado (`h-10 rounded-xl`), apertura limpia del calendario vía `showPicker()` y `text-base md:text-xs` (`>= 16px` en móvil sin auto-zoom).
+   - Scroll evidente en la lista de Categorías (`max-h-36 overflow-y-auto overscroll-contain` + indicador `Desliza dentro de la lista para ver todas (N)`), manteniendo contador y chips removibles.
+   - Texto claro en español para gastos/devoluciones reembolsables explicando su relación con gasto/ingreso y exclusión de KPIs reales.
+2. Auditoría y Pruebas de Transferencias (`tests/unit/transfer-transactions.test.ts` — 10 pruebas):
+   - Verificados en `updateTransaction`, `update_transaction_atomic` y `deleteTransaction` los 4 escenarios de edición de `transfer` (mismo origen/destino con cambio de monto, cambio de `account_id` origen, cambio de `destination_account_id` destino y cambio de ambos + `4×1000` con reversión exacta).
+   - Añadidas 2 pruebas unitarias nuevas en `tests/unit/transfer-transactions.test.ts` para cambio de cuenta origen y cambio de cuenta destino.
+3. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 431 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
 
 - [x] All implementation agents are COMPLETED.
 - [x] Security Agent AppSec & RLS audit completed (0 `service_role` leaks, strict `auth.uid()` ownership).
-- [x] QA verification checklist is complete with 429 unit tests passing.
+- [x] QA verification checklist is complete with 431 unit tests passing.
 - [x] All required commands return exit code 0 (`tsc`, `lint`, `vitest`, `build`).
 - [x] Final QA verdict is APPROVED.
 
 Final QA Verdict: APPROVED
-All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (429/429 tests), and Next.js production build on branch `develop`.
+All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (431/431 tests), and Next.js production build on branch `develop`.

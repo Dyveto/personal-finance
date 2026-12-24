@@ -17,9 +17,11 @@ export const metadata: Metadata = {
     ],
   },
   appleWebApp: {
-    capable: true,
     statusBarStyle: "black-translucent",
     title: "Finanzas",
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
   },
 };
 

@@ -664,10 +664,10 @@ export function TransactionForm({
       )}
 
       {/* Monto y Fecha */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
         <div className="space-y-1.5">
           <Label htmlFor="amount" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
-            Monto (COP)
+            Monto
           </Label>
           <CopCurrencyInput
             id="amount"
@@ -687,7 +687,15 @@ export function TransactionForm({
           <Input
             id="transaction_date"
             type="date"
-            className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs"
+            onClick={(e) => {
+              const input = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+              try {
+                input.showPicker?.();
+              } catch {
+                // fallback nativo
+              }
+            }}
+            className="h-10 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-80"
             {...register("transaction_date")}
           />
           {errors.transaction_date && (
@@ -803,38 +811,45 @@ export function TransactionForm({
           </div>
         )}
 
-        {/* Lista multi-selector de categorías */}
-        <div
-          id="category_id"
-          tabIndex={0}
-          className="max-h-40 overflow-y-auto rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1"
-        >
-          {filteredCategories.map((cat) => {
-            const isSelected = currentCategoryIds.includes(cat.id);
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => toggleCategorySelection(cat.id)}
-                className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium transition-colors ${
-                  isSelected
-                    ? "bg-amber-500/15 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 font-semibold"
-                    : "text-slate-700 dark:text-[#E2E8F0] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] border border-transparent"
-                }`}
-              >
-                <span className="truncate">{cat.name}</span>
-                <span
-                  className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
+        {/* Lista multi-selector de categorías con indicador visual de desplazamiento */}
+        <div className="relative">
+          <div
+            id="category_id"
+            tabIndex={0}
+            className="max-h-36 overflow-y-auto overscroll-contain rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] p-1.5 pb-3 grid grid-cols-1 sm:grid-cols-2 gap-1"
+          >
+            {filteredCategories.map((cat) => {
+              const isSelected = currentCategoryIds.includes(cat.id);
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => toggleCategorySelection(cat.id)}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium transition-colors ${
                     isSelected
-                      ? "bg-amber-500 border-amber-500 text-white dark:bg-[#D4AF37] dark:border-[#D4AF37] dark:text-[#0B0F19]"
-                      : "border-slate-300 dark:border-white/20"
+                      ? "bg-amber-500/15 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 font-semibold"
+                      : "text-slate-700 dark:text-[#E2E8F0] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] border border-transparent"
                   }`}
                 >
-                  {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="truncate">{cat.name}</span>
+                  <span
+                    className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
+                      isSelected
+                        ? "bg-amber-500 border-amber-500 text-white dark:bg-[#D4AF37] dark:border-[#D4AF37] dark:text-[#0B0F19]"
+                        : "border-slate-300 dark:border-white/20"
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {filteredCategories.length > 4 && (
+            <p className="text-[10px] text-slate-500 dark:text-[#94A3B8] mt-1 text-right">
+              Desliza dentro de la lista para ver todas ({filteredCategories.length})
+            </p>
+          )}
         </div>
 
         {isCustomCategory && (
@@ -900,10 +915,10 @@ export function TransactionForm({
           />
           <span className="text-xs text-slate-700 dark:text-[#E2E8F0]">
             <strong className="block font-semibold">
-              Devolución / gasto de trabajo reembolsable
+              Gasto o devolución reembolsable (ej. viáticos o compras de trabajo)
             </strong>
             <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
-              Se registra en la cuenta pero se excluye de ingresos y gastos reales del mes.
+              Úsalo cuando pagas algo por terceros o recibes esa devolución: actualiza el saldo de tu cuenta, pero no infla tus gastos ni ingresos reales del mes.
             </span>
           </span>
         </label>

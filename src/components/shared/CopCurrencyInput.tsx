@@ -25,6 +25,7 @@ export interface CopCurrencyInputProps {
   required?: boolean;
   className?: string;
   showStepButtons?: boolean;
+  showCurrencyCode?: boolean;
 }
 
 /**
@@ -47,6 +48,7 @@ export function CopCurrencyInput({
   required = false,
   className,
   showStepButtons = true,
+  showCurrencyCode = true,
 }: CopCurrencyInputProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const pendingCursorDigitsRef = React.useRef<number | null>(null);
@@ -147,9 +149,11 @@ export function CopCurrencyInput({
         className="w-full h-full bg-transparent text-base md:text-xs font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none min-w-0 pr-1"
       />
 
-      <span className="px-1.5 text-[10px] font-bold tracking-wider text-amber-700 dark:text-[#D4AF37] select-none pointer-events-none flex-shrink-0">
-        COP
-      </span>
+      {showCurrencyCode && (
+        <span className="px-1.5 text-[10px] font-bold tracking-wider text-amber-700 dark:text-[#D4AF37] select-none pointer-events-none flex-shrink-0">
+          COP
+        </span>
+      )}
 
       {showStepButtons && !disabled && (
         <div className="flex flex-col border-l border-slate-200 dark:border-white/[0.08] h-full flex-shrink-0">

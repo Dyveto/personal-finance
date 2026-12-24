@@ -560,6 +560,292 @@ describe("QA & Security: Transferencias entre cuentas, 4x1000, Reversión, RLS y
       );
     });
 
+    it("updateTransaction revierte y aplica correctamente al cambiar solo la cuenta origen (Bancolombia -> Nu con 4x1000)", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+
+      const updateOldOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateNewOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+
+      mockFrom
+        // 1. existingTx (Bancolombia -> Nequi por 100.000 sin GMF)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: txId,
+                    user_id: validUserId,
+                    account_id: bancolombiaId,
+                    destination_account_id: nequiId,
+                    category_id: categoryId,
+                    description: "Envío",
+                    amount: 100000,
+                    transaction_type: "transfer",
+                    transaction_date: "2026-10-15",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                    four_per_thousand_amount: null,
+                    is_four_per_thousand_applied: false,
+                    notes: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 2. target origin (Nu con 4x1000, saldo 500.000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: nuId,
+                    account_type: "bank",
+                    current_balance: 500000,
+                    is_active: true,
+                    has_four_per_thousand: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 3. target dest (mismo Nequi, saldo 300.000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: nequiId,
+                    account_type: "bank",
+                    current_balance: 300000,
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 4. update tx (100.400 con 400 GMF)
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                select: vi.fn().mockReturnValue({
+                  single: vi.fn().mockResolvedValueOnce({
+                    data: {
+                      id: txId,
+                      user_id: validUserId,
+                      account_id: nuId,
+                      destination_account_id: nequiId,
+                      category_id: categoryId,
+                      description: "Envío",
+                      amount: 100400,
+                      transaction_type: "transfer",
+                      transaction_date: "2026-10-15",
+                      is_installment: false,
+                      installment_count: 1,
+                      is_paid: false,
+                      four_per_thousand_amount: 400,
+                      is_four_per_thousand_applied: true,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        })
+        // 5. old origin lookup (Bancolombia, saldo 400.000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: { id: bancolombiaId, account_type: "bank", current_balance: 400000 },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 6. revert Bancolombia (400.000 + 100.000 = 500.000)
+        .mockReturnValueOnce({ update: updateOldOriginMock })
+        // 7. debit Nu (500.000 - 100.400 = 399.600)
+        .mockReturnValueOnce({ update: updateNewOriginMock })
+        // 8. adjust same dest (300.000 - 100.000 + 100.000 = 300.000)
+        .mockReturnValueOnce({ update: updateDestMock });
+
+      const res = await updateTransaction(txId, { account_id: nuId });
+      expect(res.success).toBe(true);
+      expect(updateOldOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 500000 })
+      );
+      expect(updateNewOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 399600 })
+      );
+      expect(updateDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 300000 })
+      );
+    });
+
+    it("updateTransaction revierte destino anterior y acredita nuevo destino al cambiar solo destination_account_id", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+
+      const updateSameOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateOldDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateNewDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+
+      mockFrom
+        // 1. existingTx (Nu -> Nequi por 100.400 con 400 GMF)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: txId,
+                    user_id: validUserId,
+                    account_id: nuId,
+                    destination_account_id: nequiId,
+                    category_id: categoryId,
+                    description: "Envío",
+                    amount: 100400,
+                    transaction_type: "transfer",
+                    transaction_date: "2026-10-15",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                    four_per_thousand_amount: 400,
+                    is_four_per_thousand_applied: true,
+                    notes: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 2. target origin (mismo Nu, saldo 399.600)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: nuId,
+                    account_type: "bank",
+                    current_balance: 399600,
+                    is_active: true,
+                    has_four_per_thousand: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 3. target dest (Efectivo, saldo 50.000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: cashId,
+                    account_type: "cash",
+                    current_balance: 50000,
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 4. update tx
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                select: vi.fn().mockReturnValue({
+                  single: vi.fn().mockResolvedValueOnce({
+                    data: {
+                      id: txId,
+                      user_id: validUserId,
+                      account_id: nuId,
+                      destination_account_id: cashId,
+                      category_id: categoryId,
+                      description: "Envío",
+                      amount: 100400,
+                      transaction_type: "transfer",
+                      transaction_date: "2026-10-15",
+                      is_installment: false,
+                      installment_count: 1,
+                      is_paid: false,
+                      four_per_thousand_amount: 400,
+                      is_four_per_thousand_applied: true,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        })
+        // 5. same origin update (399.600 + 100.400 - 100.400 = 399.600)
+        .mockReturnValueOnce({ update: updateSameOriginMock })
+        // 6. old dest lookup (Nequi, saldo 300.000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: { id: nequiId, account_type: "bank", current_balance: 300000 },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // 7. revert Nequi (300.000 - 100.000 = 200.000)
+        .mockReturnValueOnce({ update: updateOldDestMock })
+        // 8. credit Efectivo (50.000 + 100.000 = 150.000)
+        .mockReturnValueOnce({ update: updateNewDestMock });
+
+      const res = await updateTransaction(txId, { destination_account_id: cashId });
+      expect(res.success).toBe(true);
+      expect(updateSameOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 399600 })
+      );
+      expect(updateOldDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 200000 })
+      );
+      expect(updateNewDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 150000 })
+      );
+    });
+
     it("deleteTransaction revierte origen (+4x1000) y destino de una transferencia", async () => {
       mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
 
