@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/server";
 import {
   CreateAccountSchema,
@@ -261,11 +262,56 @@ export async function updateAccount(
         updatePayload.declared_interest_rate = validatedData.declared_interest_rate;
       }
     } else {
-      // Para cuentas estándar (efectivo y bancos), se permite ajustar el saldo disponible
+      // Para cuentas estándar (efectivo y bancos), se permite ajustar el saldo disponible.
+      // Sincronizamos `initial_balance` con Decimal.js (desiredBalance - netTransactionsDelta)
+      // para que `recalculate_account_balance` preserve exactamente el saldo deseado tras futuros triggers.
       const balance =
         validatedData.current_balance ?? validatedData.balance ?? validatedData.initial_balance;
       if (balance !== undefined) {
-        updatePayload.current_balance = balance;
+        const desiredBalanceDec = new Decimal(balance).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        updatePayload.current_balance = desiredBalanceDec.toNumber();
+
+        const [{ data: outRows, error: outErr }, { data: inRows, error: inErr }] = await Promise.all([
+          supabase
+            .from("transactions")
+            .select("amount, transaction_type")
+            .eq("account_id", accountId)
+            .eq("user_id", user.id),
+          supabase
+            .from("transactions")
+            .select("amount, four_per_thousand_amount")
+            .eq("destination_account_id", accountId)
+            .eq("transaction_type", "transfer")
+            .eq("user_id", user.id),
+        ]);
+
+        if (!outErr && !inErr) {
+          let netDeltaDec = new Decimal(0);
+
+          for (const row of outRows || []) {
+            const amtDec = new Decimal(row.amount ?? 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            if (row.transaction_type === "income") {
+              netDeltaDec = netDeltaDec.plus(amtDec);
+            } else if (row.transaction_type === "expense" || row.transaction_type === "transfer") {
+              netDeltaDec = netDeltaDec.minus(amtDec);
+            }
+          }
+
+          for (const row of inRows || []) {
+            const amtDec = new Decimal(row.amount ?? 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            const gmfDec = new Decimal(row.four_per_thousand_amount ?? 0).toDecimalPlaces(
+              2,
+              Decimal.ROUND_HALF_UP
+            );
+            const netIncomingDec = Decimal.max(0, amtDec.minus(gmfDec));
+            netDeltaDec = netDeltaDec.plus(netIncomingDec);
+          }
+
+          updatePayload.initial_balance = desiredBalanceDec
+            .minus(netDeltaDec)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            .toNumber();
+        }
       }
       if ("has_four_per_thousand" in validatedData && validatedData.has_four_per_thousand !== undefined) {
         updatePayload.has_four_per_thousand =

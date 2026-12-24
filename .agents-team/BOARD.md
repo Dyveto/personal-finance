@@ -2805,6 +2805,35 @@ Task: Pruebas de equivalencia exacta de saldos en `tests/unit/transfer-transacti
    - Cambio de ambas cuentas + monto con decimales: `Bancolombia → Nequi` a `Nu (4×1000) → Efectivo` (`150.000,50`).
 Handoff status: COMPLETED
 
+### 2026-12-23 - BACKEND AGENT (Sincronización de `initial_balance` en `updateAccount` y Limpieza de Logs `[TEMP DIAG]`)
+Task: Corrección definitiva de la desincronización al editar saldo disponible de cuentas estándar y limpieza de logs temporales en `develop` (sin tocar `main`):
+1. `src/features/accounts/actions/account-actions.ts` (`updateAccount`):
+   - Al editar el saldo disponible (`current_balance`) de una cuenta `bank`/`cash`, calcula `netDeltaDec` con `Decimal.js` (ingresos `-` gastos `-` transferencias salientes `+` transferencias entrantes netas sin `4×1000`) y actualiza `initial_balance = ROUND(desiredBalance - netDeltaDec, 2)`.
+   - Garantiza que `recalculate_account_balance` preserve exactamente el saldo deseado en el siguiente trigger de transacciones/transferencias sin sobrescribir ajustes manuales.
+2. `src/features/transactions/actions/transaction-actions.ts`:
+   - Retirados los 3 bloques temporales `[TEMP DIAG - develop only]` (`[DIAG updateTransaction]`, `[DIAG updateTransaction RPC_ERROR]`, `[DIAG updateTransaction RECALC_RESULT]`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Hallazgo Aislado y Estado de Aplicación `20260413000000` en Remoto)
+Task: Registro de hallazgo aislado y estado de migración `20260413000000_harden_transfer_update_atomic.sql` en Supabase `faqflrvvzfqbilwakapn`:
+1. **Hallazgo aislado (sin modificar registros de terceros):**
+   - Cuenta `Nequi` (`73413b8e-0abd-417b-b463-570d2e7e0fa3`, otro usuario): `current_balance = -1351639.00` vs. `theoretical_balance = -1191639.00`, diferencia exacta **`-160000.00`**.
+2. **Estado de `20260413000000_harden_transfer_update_atomic.sql`:**
+   - Migración idempotente con paridad SHA256 (`C8733B086BC93D31A03C0D69FA2671A0DE69D4A4AEF62C53BC3B353A331E9CC6`) entre `supabase/migrations/` y `database/migrations/` + `NOTIFY pgrst, 'reload schema';`.
+   - **APLICADA Y VERIFICADA en Supabase remoto (`faqflrvvzfqbilwakapn`)** vía Management API (`HTTP 201`).
+   - Confirmado con `pg_get_functiondef`:
+     - `recalculate_account_balance`: `has_round_2 = true`, `has_explicit_recalc = true`.
+     - `trg_sync_account_balance_on_transaction`: `has_explicit_recalc = true` (deduplicado y ordenado por `acc_id`).
+     - `update_transaction_atomic` (firma de 14 parámetros con `p_destination_account_id`): `has_ordered_for_update = true`, `has_round_2 = true`, `has_explicit_recalc = true`, más validación `v_new_gmf >= v_new_amount`.
+   - Nota: existe una sobrecarga legada de 13 parámetros de `update_transaction_atomic` (`20260404000000_atomic_update_transaction.sql`) sin uso por `updateTransaction`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Verificación Limpia Final y Cero `[TEMP DIAG]`)
+Task: Gate final de calidad en `develop` (sin tocar `main`):
+1. Confirmado `TEMP DIAG COUNT: 0` en todo `src/` (`*.ts`, `*.tsx`).
+2. Limpieza de `.next`, `npx tsc --noEmit` -> PASS (`0` errores), `npm run lint` -> PASS (`0` errores), `npx vitest run` -> PASS (`36` archivos, `448` pruebas), `npm run build` -> PASS (Next.js `14.2.35`, `14/14` páginas estáticas).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
