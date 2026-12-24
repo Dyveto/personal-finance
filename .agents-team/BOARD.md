@@ -3006,6 +3006,7 @@ Task: Advertencia en UI, guardrail backend y prevención de desfase en proyeccio
 4. `tests/unit/installment-history-and-interest.test.ts`: añadidas pruebas unitarias para compra normal, compra con tolerancia cerca del corte y compra con cuotas avanzadas + fecha incoherente (y anclaje de `6/10`..`10/10`).
 Handoff status: COMPLETED
 
+<<<<<<< HEAD
 ### 2026-12-23 - DB & BACKEND AGENTS (Cierre `[SEC-TRANSFER-01]` y Eliminación de Sobrecargas Legadas RPC)
 Task: Limpieza técnica residual en `develop` (sin tocar `main`):
 1. `[SEC-TRANSFER-01]` (`src/features/transactions/actions/transaction-actions.ts`):
@@ -3015,6 +3016,8 @@ Task: Limpieza técnica residual en `develop` (sin tocar `main`):
    - Verificado en Supabase remoto (`faqflrvvzfqbilwakapn`) que las firmas vigentes de **14** y **18** parámetros siguen intactas.
 Handoff status: COMPLETED
 
+=======
+>>>>>>> 823e01a46c21c366f7577a3bd22ab6ec7afe42c0
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
