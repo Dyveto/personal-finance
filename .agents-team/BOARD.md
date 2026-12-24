@@ -3107,6 +3107,13 @@ Task: Creado flujo de orquestación y refinamiento de prompts en `develop` (sin 
 2. Actualizada `.agents/rules/global-architecture.md` (Sección 11) exigiendo `allowed_files`, `forbidden_files` y nivel de gate (`fast` vs `full`) en todo handoff.
 Handoff status: COMPLETED
 
+### 2026-12-24 - ARCHITECT / WORKFLOW AGENT (Orquestador Local Node.js + Gemini CLI/API + Worktrees)
+Task: Creado `scripts/orchestrate.mjs` (sin dependencias externas) en `develop` (sin tocar `main`):
+1. `scripts/orchestrate.mjs`: lee `.agents-team/HANDOFFS/<id>.md` o `--all`, parsea `agent_id`/`mode`/`allowed_files`/`forbidden_files`/`gate`, crea worktrees en `../pfs-worktrees/<id>` desde `develop` (con `--cleanup`), invoca `gemini` CLI o Gemini API (`GEMINI_API_KEY`), valida `git diff --name-only` contra alcance, ejecuta gate (`fast`/`full`), guarda `.result.md` y actualiza `BOARD.md`.
+2. `package.json`: agregado script `"orchestrate": "node scripts/orchestrate.mjs"`.
+3. `.agent/workflows/00-orchestrator-refiner.md`: documentado uso en Windows/PowerShell y selección entre Gemini CLI y `GEMINI_API_KEY`.
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.6.0 listo para PR/merge hacia main)

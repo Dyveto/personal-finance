@@ -27,7 +27,6 @@ import {
   RotateCcw,
   Plus,
   Minus,
-  PiggyBank,
   Trophy,
   Briefcase,
 } from "lucide-react";
@@ -793,49 +792,6 @@ export function FinancialCharts({
           </div>
         </div>
       )}
-
-      {/* Tarjeta "Te quedó" reactiva al período activo */}
-      <div className="grid grid-cols-1 gap-4">
-        <div className="surface-card p-4 rounded-2xl flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
-              Te quedó ({periodSummary.label})
-            </p>
-            <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
-              <p
-                className={`text-xl font-heading font-extrabold ${
-                  parseFloat(activePeriodMetrics.leftoverAmount) >= 0
-                    ? "text-[#10B981]"
-                    : "text-[#F43F5E]"
-                }`}
-              >
-                {formatMoneyCOP(activePeriodMetrics.leftoverAmount)}
-              </p>
-              <span
-                className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                  parseFloat(activePeriodMetrics.leftoverAmount) >= 0
-                    ? "bg-[#10B981]/15 text-[#10B981]"
-                    : "bg-[#F43F5E]/15 text-[#F43F5E]"
-                }`}
-              >
-                {activePeriodMetrics.leftoverPercent}%
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
-              Ahorro o déficit neto frente al ingreso del período
-            </p>
-          </div>
-          <div
-            className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${
-              parseFloat(activePeriodMetrics.leftoverAmount) >= 0
-                ? "bg-[#10B981]/15 border-[#10B981]/25 text-[#10B981]"
-                : "bg-[#F43F5E]/15 border-[#F43F5E]/25 text-[#F43F5E]"
-            }`}
-          >
-            <PiggyBank className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
 
       {/* Récords del período reactivos al filtro activo */}
       <div className="surface-card p-4 rounded-2xl">

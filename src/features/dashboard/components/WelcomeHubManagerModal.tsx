@@ -53,7 +53,7 @@ export const WIDGET_METADATA: Record<string, WidgetMeta> = {
   period_metrics: {
     id: "period_metrics",
     name: "Métricas del Período y Préstamos",
-    description: "Te quedó, Te deben (préstamos) y gastos reembolsables",
+    description: "Te deben (préstamos) y gastos reembolsables",
     icon: "metrics",
   },
   period_records: {

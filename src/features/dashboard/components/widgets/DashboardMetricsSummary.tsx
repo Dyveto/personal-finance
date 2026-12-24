@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Briefcase,
   HandCoins,
-  PiggyBank,
   Trophy,
   Wallet,
 } from "lucide-react";
@@ -34,9 +33,6 @@ export function DashboardMetricsSummary({
   onOpenLoans,
   section = "all",
 }: DashboardMetricsSummaryProps) {
-  const leftoverNum = parseFloat(metrics.leftoverAmount);
-  const isPositiveLeftover = leftoverNum >= 0;
-
   const showMetrics = section === "all" || section === "metrics";
   const showRecords = section === "all" || section === "records";
   const showPockets = section === "all" || section === "pockets";
@@ -44,43 +40,8 @@ export function DashboardMetricsSummary({
   const content = (
     <>
       {showMetrics && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {/* 1. Te quedó */}
-          <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#131B2E] space-y-1.5 min-w-0">
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
-              <span className="truncate">Te quedó</span>
-              <PiggyBank
-                className={`w-4 h-4 flex-shrink-0 ${
-                  isPositiveLeftover ? "text-[#10B981]" : "text-[#F43F5E]"
-                }`}
-              />
-            </div>
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <p
-                className={`text-xl font-heading font-extrabold break-words ${
-                  isPositiveLeftover
-                    ? "text-[#10B981]"
-                    : "text-[#F43F5E]"
-                }`}
-              >
-                {formatMoneyCOP(metrics.leftoverAmount)}
-              </p>
-              <span
-                className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                  isPositiveLeftover
-                    ? "bg-[#10B981]/15 text-[#10B981]"
-                    : "bg-[#F43F5E]/15 text-[#F43F5E]"
-                }`}
-              >
-                {metrics.leftoverPercent}%
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
-              Balance neto real del período
-            </p>
-          </div>
-
-          {/* 3. Te deben (Préstamos) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* 1. Te deben (Préstamos) */}
           <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#131B2E] space-y-1.5 min-w-0">
             <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
               <span className="truncate">Te deben</span>
