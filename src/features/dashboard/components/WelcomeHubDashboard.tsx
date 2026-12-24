@@ -7,6 +7,8 @@ import {
   PlusCircle,
   AlertCircle,
   Save,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -82,16 +84,21 @@ export function WelcomeHubDashboard({
   allProjections,
 }: WelcomeHubDashboardProps) {
   const [isLoansOpen, setIsLoansOpen] = useState(false);
-  // Configuración predeterminada segura
+  // Configuración predeterminada segura (sincroniza secciones nuevas en layouts guardados)
   const fallbackOrder = [...DEFAULT_DASHBOARD_WIDGET_ORDER];
-  const initialOrder =
+  const savedOrder =
     initialLayout?.widget_order && initialLayout.widget_order.length > 0
       ? initialLayout.widget_order
       : fallbackOrder;
-  const initialVisible =
-    initialLayout?.visible_widgets && initialLayout.visible_widgets.length > 0
+  const savedOrderSet = new Set(savedOrder);
+  const missingFromSaved = fallbackOrder.filter((id) => !savedOrderSet.has(id));
+  const initialOrder = [...savedOrder, ...missingFromSaved];
+
+  const baseVisible =
+    initialLayout?.visible_widgets !== undefined
       ? initialLayout.visible_widgets
       : fallbackOrder;
+  const initialVisible = Array.from(new Set([...baseVisible, ...missingFromSaved]));
   const initialCollapsed = initialLayout?.collapsed_widgets || [];
 
   // Estado del layout
@@ -262,6 +269,31 @@ export function WelcomeHubDashboard({
             totalCreditLimit={totalCreditLimit}
           />
         );
+      case "period_metrics":
+        return dashboardMetrics ? (
+          <DashboardMetricsSummary
+            metrics={dashboardMetrics}
+            pocketsSummary={pocketsSummary}
+            onOpenLoans={() => setIsLoansOpen(true)}
+            section="metrics"
+          />
+        ) : null;
+      case "period_records":
+        return dashboardMetrics ? (
+          <DashboardMetricsSummary
+            metrics={dashboardMetrics}
+            pocketsSummary={pocketsSummary}
+            section="records"
+          />
+        ) : null;
+      case "pockets_summary":
+        return dashboardMetrics && pocketsSummary ? (
+          <DashboardMetricsSummary
+            metrics={dashboardMetrics}
+            pocketsSummary={pocketsSummary}
+            section="pockets"
+          />
+        ) : null;
       case "financial_charts":
         return (
           <FinancialCharts
@@ -289,8 +321,20 @@ export function WelcomeHubDashboard({
     }
   };
 
-  const visibleCount = visibleWidgets.length;
-  const totalCount = widgetOrder.length;
+  const availableWidgetOrder = widgetOrder.filter((id) => {
+    if ((id === "period_metrics" || id === "period_records") && !dashboardMetrics) {
+      return false;
+    }
+    if (id === "pockets_summary" && (!dashboardMetrics || !pocketsSummary)) {
+      return false;
+    }
+    return true;
+  });
+  const hiddenWidgetIds = availableWidgetOrder.filter(
+    (id) => !visibleWidgets.includes(id)
+  );
+  const visibleCount = availableWidgetOrder.length - hiddenWidgetIds.length;
+  const totalCount = availableWidgetOrder.length;
 
   return (
     <div className="space-y-8 relative pb-16">
@@ -389,13 +433,47 @@ export function WelcomeHubDashboard({
         />
       )}
 
-      {/* Tarjetas sobrias de métricas del período, préstamos y gastos de trabajo */}
-      {dashboardMetrics && (
-        <DashboardMetricsSummary
-          metrics={dashboardMetrics}
-          pocketsSummary={pocketsSummary}
-          onOpenLoans={() => setIsLoansOpen(true)}
-        />
+      {/* Sección visible de Ocultos en modo Editar para restaurar bloques fácilmente */}
+      {isEditing && hiddenWidgetIds.length > 0 && (
+        <section
+          aria-label="Secciones ocultas del Dashboard"
+          className="p-4 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] space-y-3 min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-sm font-heading font-bold text-amber-800 dark:text-[#D4AF37]">
+              <EyeOff className="w-4 h-4 flex-shrink-0" />
+              <span>Ocultos ({hiddenWidgetIds.length})</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleShowAll}
+              className="h-8 px-3 rounded-xl text-xs font-semibold border-amber-500/40 bg-white dark:bg-[#0B0F19] text-amber-800 dark:text-[#D4AF37] hover:bg-amber-500/10"
+            >
+              Mostrar todos
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2 min-w-0">
+            {hiddenWidgetIds.map((id) => {
+              const meta = WIDGET_METADATA[id];
+              return (
+                <button
+                  key={`edit-hidden-${id}`}
+                  type="button"
+                  onClick={() => handleToggleVisibility(id)}
+                  className="inline-flex items-center gap-2 max-w-full px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-[#131B2E] border border-amber-500/30 text-slate-800 dark:text-[#F8FAFC] hover:border-amber-500 transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5 text-amber-600 dark:text-[#D4AF37] flex-shrink-0" />
+                  <span className="truncate">{meta?.name ?? id}</span>
+                  <span className="font-semibold text-amber-700 dark:text-[#D4AF37] flex-shrink-0">
+                    Restaurar
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       <LoansDialog
@@ -407,7 +485,7 @@ export function WelcomeHubDashboard({
 
       {/* Secciones Reordenables del Dashboard */}
       <div className="space-y-6">
-        {widgetOrder.map((id, index) => {
+        {availableWidgetOrder.map((id, index) => {
           const meta = WIDGET_METADATA[id] || {
             id,
             name: id,
@@ -416,7 +494,7 @@ export function WelcomeHubDashboard({
           };
           const isVisible = visibleWidgets.includes(id);
           const isFirst = index === 0;
-          const isLast = index === widgetOrder.length - 1;
+          const isLast = index === availableWidgetOrder.length - 1;
           const isDragging = draggedWidgetId === id;
           const isDragOver = dragOverWidgetId === id;
 

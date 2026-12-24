@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -32,7 +32,7 @@ import type { ActionResult } from "@/types/actions";
 import { formatMoneyCOP, splitInstallments, roundMoney } from "@/lib/finance/money";
 import { evaluateInstallmentDateCoherence } from "@/lib/finance/projections";
 import { breakdownFourPerThousand } from "@/lib/finance/four-per-thousand";
-import { AlertCircle, ArrowLeftRight, Check, CreditCard, Loader2, Sparkles, Star, Receipt, X } from "lucide-react";
+import { AlertCircle, ArrowLeftRight, Check, ChevronDown, CreditCard, Loader2, Search, Sparkles, Receipt, X } from "lucide-react";
 
 const TransactionFormSchema = z
   .object({
@@ -154,6 +154,9 @@ export function TransactionForm({
 }: TransactionFormProps) {
   const [serverError, setServerError] = useState<string | null>(null);
   const [isCustomCategory, setIsCustomCategory] = useState(false);
+  const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
+  const [categorySearch, setCategorySearch] = useState("");
+  const categoryDropdownRef = useRef<HTMLDivElement | null>(null);
   const isEditing = Boolean(initialData);
 
   // Fecha civil actual en Colombia (YYYY-MM-DD)
@@ -269,12 +272,6 @@ export function TransactionForm({
     setValue("category_id", nextIds[0] || "", { shouldValidate: true });
   };
 
-  const setPrimaryCategory = (catId: string) => {
-    const nextIds = [catId, ...currentCategoryIds.filter((id) => id !== catId)];
-    setValue("categoryIds", nextIds, { shouldValidate: true });
-    setValue("category_id", catId, { shouldValidate: true });
-  };
-
   // Identificar si la cuenta seleccionada es Tarjeta de Crédito
   const selectedAccount = useMemo(() => {
     return accounts.find((acc) => acc.id === selectedAccountId);
@@ -287,6 +284,39 @@ export function TransactionForm({
     const targetCatType = selectedType === "transfer" ? "expense" : selectedType;
     return categories.filter((cat) => cat.category_type === targetCatType && cat.is_active !== false);
   }, [categories, selectedType]);
+
+  const searchedCategories = useMemo(() => {
+    const q = categorySearch.trim().toLowerCase();
+    if (!q) return filteredCategories;
+    return filteredCategories.filter((cat) => cat.name.toLowerCase().includes(q));
+  }, [filteredCategories, categorySearch]);
+
+  // Cerrar desplegable de categorías al hacer clic fuera o presionar Escape
+  useEffect(() => {
+    if (!isCategoryDropdownOpen) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        categoryDropdownRef.current &&
+        !categoryDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsCategoryDropdownOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsCategoryDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [isCategoryDropdownOpen]);
 
   // Cuentas destino disponibles (excluyendo la cuenta origen seleccionada)
   const destinationAccounts = useMemo(() => {
@@ -544,28 +574,28 @@ export function TransactionForm({
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="w-full max-w-full min-w-0 overflow-x-hidden box-border space-y-4">
       {serverError && (
-        <div className="p-3.5 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <span>{serverError}</span>
+        <div className="p-3.5 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2 min-w-0 break-words">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <span className="min-w-0 break-words">{serverError}</span>
         </div>
       )}
 
       {/* ------------------------------------------------------------- */}
       {/* 1. PRIMER CAMPO: SELECTOR DE CUENTA DE ORIGEN / PAGO          */}
       {/* ------------------------------------------------------------- */}
-      <div className="space-y-1.5">
-        <Label htmlFor="account_id" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      <div className="space-y-1.5 min-w-0">
+        <Label htmlFor="account_id" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
           Cuenta de Origen / Pago
         </Label>
         <Select value={selectedAccountId} onValueChange={handleAccountChange}>
-          <SelectTrigger id="account_id" className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs">
+          <SelectTrigger id="account_id" className="w-full max-w-full min-w-0 h-11 bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base">
             <SelectValue placeholder="Selecciona una cuenta" />
           </SelectTrigger>
           <SelectContent className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC]">
             {accounts.map((acc) => (
-              <SelectItem key={acc.id} value={acc.id} className="text-xs">
+              <SelectItem key={acc.id} value={acc.id} className="text-base sm:text-sm">
                 {acc.name} (
                 {acc.account_type === "credit_card"
                   ? "Tarjeta de Crédito"
@@ -585,11 +615,11 @@ export function TransactionForm({
       {/* ------------------------------------------------------------- */}
       {/* 2. SEGUNDO CAMPO: SELECTOR DE TIPO DE MOVIMIENTO              */}
       {/* ------------------------------------------------------------- */}
-      <div className="space-y-1.5">
-        <Label className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      <div className="space-y-2 min-w-0">
+        <Label className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
           Tipo de Movimiento
         </Label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2.5 w-full max-w-full min-w-0">
           <Button
             type="button"
             variant={selectedType === "expense" ? "default" : "outline"}
@@ -599,11 +629,13 @@ export function TransactionForm({
               setValue("category_id", "");
               setValue("categoryIds", []);
               setIsCustomCategory(false);
+              setIsCategoryDropdownOpen(false);
+              setCategorySearch("");
             }}
-            className={`w-full text-xs font-bold rounded-xl transition-all ${
+            className={`w-full min-w-0 h-11 text-base font-bold rounded-xl transition-all whitespace-nowrap ${
               selectedType === "expense"
                 ? "bg-[#F43F5E] hover:bg-rose-600 text-white shadow-[0_0_12px_rgba(244,63,94,0.3)]"
-                : "border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-[#94A3B8]"
+                : "border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-[#CBD5E1]"
             }`}
           >
             Gasto / Compra
@@ -620,39 +652,54 @@ export function TransactionForm({
               setValue("categoryIds", []);
               setValue("is_installment", false);
               setIsCustomCategory(false);
+              setIsCategoryDropdownOpen(false);
+              setCategorySearch("");
             }}
-            className={`w-full text-xs font-bold rounded-xl transition-all ${
+            className={`w-full min-w-0 h-11 text-base font-bold rounded-xl transition-all whitespace-nowrap ${
               selectedType === "income"
                 ? "bg-[#10B981] hover:bg-emerald-600 text-white shadow-[0_0_12px_rgba(16,185,129,0.3)]"
-                : "border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-[#94A3B8]"
+                : "border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-[#CBD5E1]"
             } ${isCreditCard ? "opacity-40 cursor-not-allowed" : ""}`}
           >
             Ingreso
           </Button>
-
-          <Button
-            type="button"
-            disabled={isCreditCard}
-            variant={selectedType === "transfer" ? "default" : "outline"}
-            onClick={() => {
-              setValue("transaction_type", "transfer", { shouldValidate: true });
-              setValue("is_installment", false);
-              setValue("category_id", "");
-              setValue("categoryIds", []);
-              setIsCustomCategory(false);
-            }}
-            className={`w-full text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 ${
-              selectedType === "transfer"
-                ? "bg-sky-600 hover:bg-sky-700 text-white shadow-[0_0_12px_rgba(2,132,199,0.3)]"
-                : "border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-[#94A3B8]"
-            } ${isCreditCard ? "opacity-40 cursor-not-allowed" : ""}`}
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 flex-shrink-0" />
-            <span>Transferir</span>
-          </Button>
         </div>
+
+        <label
+          htmlFor="toggle_transfer_type"
+          className={`inline-flex items-center gap-2 text-sm font-medium select-none w-fit max-w-full min-w-0 ${
+            isCreditCard
+              ? "text-slate-400 dark:text-[#64748B] opacity-60 cursor-not-allowed"
+              : "text-slate-700 dark:text-[#CBD5E1] cursor-pointer hover:text-sky-700 dark:hover:text-sky-300 transition-colors"
+          }`}
+        >
+          <input
+            id="toggle_transfer_type"
+            type="checkbox"
+            disabled={isCreditCard}
+            checked={selectedType === "transfer"}
+            onChange={(e) => {
+              if (e.target.checked) {
+                setValue("transaction_type", "transfer", { shouldValidate: true });
+                setValue("is_installment", false);
+                setValue("category_id", "");
+                setValue("categoryIds", []);
+                setIsCustomCategory(false);
+                setIsCategoryDropdownOpen(false);
+                setCategorySearch("");
+              } else {
+                setValue("transaction_type", "expense", { shouldValidate: true });
+                setValue("destination_account_id", "");
+              }
+            }}
+            className="h-4 w-4 rounded border-slate-300 dark:border-white/[0.2] text-sky-600 focus:ring-sky-500 accent-sky-600 flex-shrink-0"
+          />
+          <ArrowLeftRight className="w-4 h-4 text-sky-600 dark:text-sky-400 flex-shrink-0" />
+          <span className="truncate">Transferir entre cuentas</span>
+        </label>
+
         {isCreditCard && (
-          <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+          <p className="text-xs text-slate-600 dark:text-[#CBD5E1] break-words">
             * Las tarjetas de crédito solo admiten compras o registros de gasto.
           </p>
         )}
@@ -660,12 +707,12 @@ export function TransactionForm({
 
       {/* Cuenta Destino (exclusiva para transferencias) */}
       {selectedType === "transfer" && (
-        <div className="space-y-1.5 p-3 rounded-xl bg-sky-500/[0.06] border border-sky-500/25">
+        <div className="space-y-1.5 p-3 rounded-xl bg-sky-500/[0.06] border border-sky-500/25 min-w-0">
           <Label
             htmlFor="destination_account_id"
-            className="text-xs font-semibold text-sky-800 dark:text-sky-300 flex items-center gap-1.5"
+            className="text-sm font-medium text-sky-800 dark:text-sky-300 flex items-center gap-1.5"
           >
-            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <ArrowLeftRight className="w-4 h-4" />
             <span>Cuenta Destino</span>
           </Label>
           <Select
@@ -676,13 +723,13 @@ export function TransactionForm({
           >
             <SelectTrigger
               id="destination_account_id"
-              className="bg-white dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs"
+              className="w-full max-w-full min-w-0 h-11 bg-white dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base"
             >
               <SelectValue placeholder="Selecciona la cuenta que recibe el dinero..." />
             </SelectTrigger>
             <SelectContent className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC]">
               {destinationAccounts.map((acc) => (
-                <SelectItem key={acc.id} value={acc.id} className="text-xs">
+                <SelectItem key={acc.id} value={acc.id} className="text-base sm:text-sm">
                   {acc.name} (
                   {acc.account_type === "credit_card"
                     ? "Tarjeta de Crédito"
@@ -700,10 +747,10 @@ export function TransactionForm({
         </div>
       )}
 
-      {/* Monto y Fecha */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-        <div className="space-y-1.5">
-          <Label htmlFor="amount" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      {/* Monto y Fecha lado a lado */}
+      <div className="grid grid-cols-[minmax(0,1fr)_156px] sm:grid-cols-2 gap-3 items-start w-full max-w-full min-w-0">
+        <div className="space-y-1.5 min-w-0">
+          <Label htmlFor="amount" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
             Monto
           </Label>
           <CopCurrencyInput
@@ -712,14 +759,17 @@ export function TransactionForm({
             value={watch("amount") || ""}
             onValueChange={(val) => setValue("amount", val, { shouldValidate: true })}
             min={0}
-            placeholder="100.000"
+            placeholder=""
+            showStepButtons={false}
             allowDecimals
+            className="h-11"
+            inputClassName="text-base md:text-base"
           />
           {errors.amount && <p className="text-xs text-rose-500">{errors.amount.message}</p>}
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="transaction_date" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+        <div className="space-y-1.5 w-full min-w-0">
+          <Label htmlFor="transaction_date" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
             Fecha
           </Label>
           <Input
@@ -733,7 +783,7 @@ export function TransactionForm({
                 // fallback nativo
               }
             }}
-            className="h-10 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-xs [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-80"
+            className="w-full max-w-full min-w-0 block appearance-none h-11 px-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base md:text-base text-left [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-80 [&::-webkit-date-and-time-value]:text-left"
             {...register("transaction_date")}
           />
           {errors.transaction_date && (
@@ -750,11 +800,11 @@ export function TransactionForm({
               <Receipt className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
               <span>Desglose 4x1000 (GMF · 0.4%)</span>
             </span>
-            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-[#D4AF37] border border-amber-500/30">
+            <span className="text-xs uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-[#D4AF37] border border-amber-500/30">
               Cuenta Gravada
             </span>
           </div>
-          <div className="space-y-1 text-[11px] text-slate-600 dark:text-[#CBD5E1]">
+          <div className="space-y-1 text-xs text-slate-700 dark:text-[#CBD5E1]">
             <div className="flex justify-between">
               <span>Monto base del gasto:</span>
               <span className="font-semibold text-slate-900 dark:text-[#F8FAFC]">
@@ -778,11 +828,11 @@ export function TransactionForm({
       )}
 
       {/* ------------------------------------------------------------- */}
-      {/* CATEGORÍA CON SOPORTE PERSONALIZADO AL VUELO                  */}
+      {/* CATEGORÍA CON DESPLEGABLE COMPACTO MULTI-SELECCIÓN (PLANAS)   */}
       {/* ------------------------------------------------------------- */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="category_id" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      <div className="space-y-2 min-w-0" ref={categoryDropdownRef}>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <Label htmlFor="category_id" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC] truncate">
             Categorías {currentCategoryIds.length > 0 ? `(${currentCategoryIds.length})` : ""}
           </Label>
           <button
@@ -794,54 +844,61 @@ export function TransactionForm({
                 setValue("new_category_name", "");
               }
             }}
-            className="text-[11px] text-amber-600 hover:text-amber-700 dark:text-[#D4AF37] dark:hover:text-[#F3E5AB] font-medium flex items-center gap-1 transition-colors"
+            className="text-sm text-amber-600 hover:text-amber-700 dark:text-[#D4AF37] dark:hover:text-[#F3E5AB] font-medium whitespace-nowrap shrink-0 transition-colors"
           >
-            {isCustomCategory ? "Ocultar nueva categoría" : "+ Nueva categoría"}
+            {isCustomCategory ? "Ocultar nueva" : "+ Nueva categoría"}
           </button>
         </div>
 
-        {/* Chips removibles de categorías seleccionadas + control de categoría principal */}
+        {/* Botón disparador del desplegable multi-selección */}
+        <button
+          id="category_id"
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={isCategoryDropdownOpen}
+          onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
+          className="w-full max-w-full min-w-0 h-11 px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] flex items-center justify-between gap-2 text-left text-base text-slate-800 dark:text-[#F8FAFC] hover:border-amber-500/40 focus:outline-none focus:ring-2 focus:ring-amber-500/50 dark:focus:ring-[#D4AF37]/50 transition-colors"
+        >
+          <span className="truncate min-w-0">
+            {currentCategoryIds.length === 0 ? (
+              <span className="text-slate-400 dark:text-[#94A3B8]">
+                Seleccionar categorías...
+              </span>
+            ) : (
+              <span className="font-medium text-slate-900 dark:text-[#F8FAFC]">
+                {currentCategoryIds.length === 1
+                  ? (categories.find((c) => c.id === currentCategoryIds[0])?.name ?? "1 categoría seleccionada")
+                  : `${currentCategoryIds.length} categorías seleccionadas`}
+              </span>
+            )}
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-150 ${
+              isCategoryDropdownOpen ? "rotate-180" : ""
+            }`}
+          />
+        </button>
+
+        {/* Chips planos y uniformes de categorías seleccionadas */}
         {currentCategoryIds.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08]">
-            {currentCategoryIds.map((catId, idx) => {
+          <div className="flex flex-wrap items-center gap-1.5 w-full max-w-full min-w-0">
+            {currentCategoryIds.map((catId) => {
               const cat = filteredCategories.find((c) => c.id === catId) ?? categories.find((c) => c.id === catId);
               if (!cat) return null;
-              const isPrimary = idx === 0;
               return (
                 <span
                   key={`selected-cat-${catId}`}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors ${
-                    isPrimary
-                      ? "bg-amber-500/15 text-amber-800 dark:text-[#D4AF37] border border-amber-500/35"
-                      : "bg-white dark:bg-[#131B2E] text-slate-700 dark:text-[#E2E8F0] border border-slate-200 dark:border-white/[0.1]"
-                  }`}
+                  className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 dark:bg-[#0B0F19] text-slate-800 dark:text-[#E2E8F0] border border-slate-200 dark:border-white/[0.12] transition-colors"
                 >
-                  {currentCategoryIds.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setPrimaryCategory(catId)}
-                      title={isPrimary ? "Categoría principal" : "Marcar como categoría principal"}
-                      className={`p-0.5 rounded transition-colors ${
-                        isPrimary
-                          ? "text-amber-600 dark:text-[#D4AF37]"
-                          : "text-slate-400 hover:text-amber-600 dark:hover:text-[#D4AF37]"
-                      }`}
-                    >
-                      <Star className={`w-3 h-3 ${isPrimary ? "fill-current" : ""}`} />
-                    </button>
-                  )}
-                  <span className="break-words">{cat.name}</span>
-                  {isPrimary && currentCategoryIds.length > 1 && (
-                    <span className="text-[9px] uppercase tracking-wider opacity-80">Principal</span>
-                  )}
+                  <span className="truncate max-w-[180px]">{cat.name}</span>
                   <button
                     type="button"
                     onClick={() => toggleCategorySelection(catId)}
-                    className="ml-0.5 p-0.5 text-slate-400 hover:text-rose-500 transition-colors"
+                    className="p-0.5 text-slate-500 hover:text-rose-500 flex-shrink-0 transition-colors"
                     title={`Quitar ${cat.name}`}
                     aria-label={`Quitar ${cat.name}`}
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </span>
               );
@@ -849,46 +906,93 @@ export function TransactionForm({
           </div>
         )}
 
-        {/* Lista multi-selector de categorías con indicador visual de desplazamiento */}
-        <div className="relative">
-          <div
-            id="category_id"
-            tabIndex={0}
-            className="max-h-36 overflow-y-auto overscroll-contain rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] p-1.5 pb-3 grid grid-cols-1 sm:grid-cols-2 gap-1"
-          >
-            {filteredCategories.map((cat) => {
-              const isSelected = currentCategoryIds.includes(cat.id);
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => toggleCategorySelection(cat.id)}
-                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-medium transition-colors ${
-                    isSelected
-                      ? "bg-amber-500/15 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 font-semibold"
-                      : "text-slate-700 dark:text-[#E2E8F0] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] border border-transparent"
-                  }`}
-                >
-                  <span className="truncate">{cat.name}</span>
-                  <span
-                    className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
-                      isSelected
-                        ? "bg-amber-500 border-amber-500 text-white dark:bg-[#D4AF37] dark:border-[#D4AF37] dark:text-[#0B0F19]"
-                        : "border-slate-300 dark:border-white/20"
-                    }`}
+        {/* Panel desplegable compacto con búsqueda y botón Listo */}
+        {isCategoryDropdownOpen && (
+          <div className="w-full max-w-full min-w-0 rounded-xl bg-white dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.14] shadow-lg overflow-hidden">
+            {filteredCategories.length > 6 && (
+              <div className="p-2 border-b border-slate-200 dark:border-white/[0.08] relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  type="text"
+                  value={categorySearch}
+                  onChange={(e) => setCategorySearch(e.target.value)}
+                  placeholder="Buscar categoría..."
+                  className="h-10 pl-9 pr-9 rounded-lg bg-slate-50 dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base"
+                />
+                {categorySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCategorySearch("")}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                   >
-                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                  </span>
-                </button>
-              );
-            })}
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div
+              role="listbox"
+              aria-multiselectable="true"
+              className="max-h-52 overflow-y-auto overscroll-contain p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1"
+            >
+              {searchedCategories.length === 0 ? (
+                <p className="col-span-full text-sm text-slate-600 dark:text-[#CBD5E1] text-center py-3">
+                  No se encontraron categorías.
+                </p>
+              ) : (
+                searchedCategories.map((cat) => {
+                  const isSelected = currentCategoryIds.includes(cat.id);
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => toggleCategorySelection(cat.id)}
+                      className={`flex items-center justify-between gap-2 min-w-0 px-3 py-2.5 rounded-lg text-left text-base sm:text-sm font-medium transition-colors ${
+                        isSelected
+                          ? "bg-amber-500/15 text-amber-800 dark:text-[#D4AF37] border border-amber-500/30 font-semibold"
+                          : "text-slate-700 dark:text-[#E2E8F0] hover:bg-slate-100 dark:hover:bg-white/[0.06] border border-transparent"
+                      }`}
+                    >
+                      <span className="truncate min-w-0">{cat.name}</span>
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center flex-shrink-0 border ${
+                          isSelected
+                            ? "bg-amber-500 border-amber-500 text-white dark:bg-[#D4AF37] dark:border-[#D4AF37] dark:text-[#0B0F19]"
+                            : "border-slate-300 dark:border-white/20"
+                        }`}
+                      >
+                        {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#131B2E]/60">
+              <span className="text-xs text-slate-600 dark:text-[#CBD5E1] truncate">
+                {currentCategoryIds.length === 0
+                  ? "Ninguna seleccionada"
+                  : `${currentCategoryIds.length} seleccionada${currentCategoryIds.length === 1 ? "" : "s"}`}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setIsCategoryDropdownOpen(false);
+                  setCategorySearch("");
+                }}
+                className="h-9 px-4 rounded-lg text-base sm:text-sm font-semibold bg-amber-600 hover:bg-amber-700 text-white dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950"
+              >
+                Listo
+              </Button>
+            </div>
           </div>
-          {filteredCategories.length > 4 && (
-            <p className="text-[10px] text-slate-500 dark:text-[#94A3B8] mt-1 text-right">
-              Desliza dentro de la lista para ver todas ({filteredCategories.length})
-            </p>
-          )}
-        </div>
+        )}
 
         {isCustomCategory && (
           <div className="space-y-1.5 p-3 rounded-xl bg-slate-100/60 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08]">
@@ -896,7 +1000,7 @@ export function TransactionForm({
               <Input
                 placeholder="Nombre de la nueva categoría (ej. Mascotas, Streaming, Gym)"
                 {...register("new_category_name")}
-                className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base md:text-xs pr-16"
+                className="h-11 bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base pr-20"
                 autoFocus
               />
               <button
@@ -905,13 +1009,13 @@ export function TransactionForm({
                   setIsCustomCategory(false);
                   setValue("new_category_name", "");
                 }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-slate-500 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-white px-2 py-0.5 rounded bg-slate-200 dark:bg-white/[0.08]"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-600 hover:text-slate-900 dark:text-[#CBD5E1] dark:hover:text-white px-2.5 py-1 rounded bg-slate-200 dark:bg-white/[0.08]"
               >
                 Cancelar
               </button>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-amber-600 dark:text-[#D4AF37]" />
+            <p className="text-xs text-slate-600 dark:text-[#CBD5E1] flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-[#D4AF37] flex-shrink-0" />
               <span>Se guardará automáticamente y quedará disponible para futuros movimientos.</span>
             </p>
           </div>
@@ -923,14 +1027,14 @@ export function TransactionForm({
       </div>
 
       {/* Descripción */}
-      <div className="space-y-1.5">
-        <Label htmlFor="description" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      <div className="space-y-1.5 min-w-0">
+        <Label htmlFor="description" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
           Descripción
         </Label>
         <Input
           id="description"
           placeholder="Ej. Compra supermercado, Cena restaurante, Gasolina"
-          className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs"
+          className="w-full max-w-full min-w-0 h-11 bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base"
           {...register("description")}
         />
         {errors.description && (
@@ -949,13 +1053,13 @@ export function TransactionForm({
             type="checkbox"
             checked={Boolean(watch("is_reimbursement"))}
             onChange={(e) => setValue("is_reimbursement", e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-white/20 text-amber-600 focus:ring-amber-500"
+            className="mt-1 h-4 w-4 rounded border-slate-300 dark:border-white/20 text-amber-600 focus:ring-amber-500 flex-shrink-0"
           />
-          <span className="text-xs text-slate-700 dark:text-[#E2E8F0]">
-            <strong className="block font-semibold">
+          <span className="text-sm text-slate-800 dark:text-[#E2E8F0] min-w-0 break-words">
+            <strong className="block font-medium">
               Gasto o devolución reembolsable (ej. viáticos o compras de trabajo)
             </strong>
-            <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+            <span className="text-xs text-slate-600 dark:text-[#CBD5E1]">
               Úsalo cuando pagas algo por terceros o recibes esa devolución: actualiza el saldo de tu cuenta, pero no infla tus gastos ni ingresos reales del mes.
             </span>
           </span>
@@ -968,7 +1072,7 @@ export function TransactionForm({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
-              <Label htmlFor="is_installment" className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC] cursor-pointer">
+              <Label htmlFor="is_installment" className="text-sm font-medium text-slate-900 dark:text-[#F8FAFC] cursor-pointer">
                 ¿Diferir compra a cuotas?
               </Label>
             </div>
@@ -982,8 +1086,8 @@ export function TransactionForm({
 
           {isInstallment && (
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/[0.08]">
-              <div className="space-y-1">
-                <Label htmlFor="installment_count" className="text-xs text-slate-500 dark:text-[#94A3B8]">
+              <div className="space-y-1.5">
+                <Label htmlFor="installment_count" className="text-sm font-medium text-slate-700 dark:text-[#CBD5E1]">
                   Número de Cuotas Mensuales
                 </Label>
                 <Input
@@ -992,7 +1096,7 @@ export function TransactionForm({
                   min="1"
                   max="48"
                   placeholder="Ej. 6"
-                  className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base md:text-xs w-32"
+                  className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] h-11 text-base w-32"
                   {...register("installment_count")}
                 />
                 {errors.installment_count && (
@@ -1006,7 +1110,7 @@ export function TransactionForm({
                   <div className="flex items-center justify-between">
                     <Label
                       htmlFor="is_already_started"
-                      className="text-xs font-semibold text-slate-800 dark:text-[#F8FAFC] cursor-pointer"
+                      className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC] cursor-pointer"
                     >
                       Ya iniciada / saldo inicial (cuotas previas pagadas)
                     </Label>
@@ -1022,7 +1126,7 @@ export function TransactionForm({
                     <div className="space-y-1.5">
                       <Label
                         htmlFor="paid_installments_count"
-                        className="text-[11px] text-slate-600 dark:text-[#94A3B8]"
+                        className="text-sm font-medium text-slate-700 dark:text-[#CBD5E1]"
                       >
                         ¿Cuántas cuotas ya pagaste antes de registrarla?
                       </Label>
@@ -1032,10 +1136,10 @@ export function TransactionForm({
                         min="0"
                         max={Math.max(0, (parseInt(currentInstallments || "1", 10) || 1) - 1)}
                         placeholder="Ej. 3"
-                        className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] text-base md:text-xs w-32"
+                        className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.1] h-11 text-base w-32"
                         {...register("paid_installments_count")}
                       />
-                      <p className="text-[10px] text-slate-500 dark:text-[#94A3B8]">
+                      <p className="text-xs text-slate-600 dark:text-[#CBD5E1]">
                         Solo se cargará a la tarjeta el saldo pendiente de las cuotas restantes sin afectar saldos pasados.
                       </p>
                     </div>
@@ -1050,7 +1154,7 @@ export function TransactionForm({
                     <Sparkles className="w-3.5 h-3.5" />
                     <span>Proyección de Cuotas:</span>
                   </div>
-                  <div className="text-slate-600 dark:text-[#94A3B8] text-[11px] space-y-0.5">
+                  <div className="text-slate-700 dark:text-[#CBD5E1] text-xs space-y-0.5">
                     <p>
                       • Cuota 1: <strong className="text-slate-900 dark:text-white">{formatMoneyCOP(installmentPreview.first)}</strong>
                       {installmentPreview.first !== installmentPreview.remaining && (
@@ -1064,18 +1168,18 @@ export function TransactionForm({
                       </p>
                     )}
                     {installmentPreview.paidCount > 0 ? (
-                      <p className="pt-1 text-[11px] font-semibold text-amber-800 dark:text-[#D4AF37]">
+                      <p className="pt-1 text-xs font-semibold text-amber-800 dark:text-[#D4AF37]">
                         Cuotas restantes: {installmentPreview.remainingCount} de {installmentPreview.count} · Saldo pendiente:{" "}
                         {formatMoneyCOP(installmentPreview.remainingBalance)} COP
                       </p>
                     ) : (
-                      <p className="pt-1 text-[10px] text-slate-500">
+                      <p className="pt-1 text-xs text-slate-600 dark:text-[#CBD5E1]">
                         Total exacto acumulado: {formatMoneyCOP(installmentPreview.total)} COP
                       </p>
                     )}
                     {installmentPreview.coherence?.pendingStatementMonths &&
                       installmentPreview.coherence.pendingStatementMonths.length > 0 && (
-                        <p className="pt-1 text-[10px] text-slate-600 dark:text-[#94A3B8]">
+                        <p className="pt-1 text-xs text-slate-600 dark:text-[#CBD5E1]">
                           Extractos afectados:{" "}
                           <strong className="text-slate-900 dark:text-[#F8FAFC]">
                             {installmentPreview.coherence.firstPendingStatementMonth}
@@ -1107,14 +1211,14 @@ export function TransactionForm({
       )}
 
       {/* Notas adicionales */}
-      <div className="space-y-1.5">
-        <Label htmlFor="notes" className="text-xs font-semibold text-slate-700 dark:text-[#F8FAFC]">
+      <div className="space-y-1.5 min-w-0">
+        <Label htmlFor="notes" className="text-sm font-medium text-slate-800 dark:text-[#F8FAFC]">
           Notas u Observaciones (Opcional)
         </Label>
         <Input
           id="notes"
           placeholder="Detalles adicionales, número de factura o comercio..."
-          className="bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-xs"
+          className="w-full max-w-full min-w-0 h-11 bg-slate-50 dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-base"
           {...register("notes")}
         />
         {errors.notes && <p className="text-xs text-rose-500">{errors.notes.message}</p>}
@@ -1128,7 +1232,7 @@ export function TransactionForm({
             variant="outline"
             onClick={onCancel}
             disabled={isSubmitting}
-            className="text-xs border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#131B2E] text-slate-700 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl font-medium"
+            className="h-11 px-4 text-base border-slate-300 dark:border-white/[0.1] bg-white dark:bg-[#131B2E] text-slate-700 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl font-medium"
           >
             Cancelar
           </Button>
@@ -1137,9 +1241,9 @@ export function TransactionForm({
         <Button
           type="submit"
           disabled={isSubmitting}
-          className="text-xs bg-amber-600 hover:bg-amber-700 text-white shadow-[0_0_15px_rgba(217,119,6,0.3)] dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold dark:shadow-[0_0_15px_rgba(212,175,55,0.3)] rounded-xl flex items-center gap-1.5 transition-all"
+          className="h-11 px-5 text-base bg-amber-600 hover:bg-amber-700 text-white shadow-[0_0_15px_rgba(217,119,6,0.3)] dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold dark:shadow-[0_0_15px_rgba(212,175,55,0.3)] rounded-xl flex items-center gap-1.5 transition-all"
         >
-          {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
           <span>{isEditing ? "Guardar Cambios" : "Registrar Transacción"}</span>
         </Button>
       </div>

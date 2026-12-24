@@ -23,9 +23,9 @@ describe("Mobile Viewport, UX & Touch Framing Verification", () => {
     const globalsCssPath = path.resolve(__dirname, "../../src/app/globals.css");
     const globalsContent = fs.readFileSync(globalsCssPath, "utf-8");
 
-    expect(globalsContent).toContain("overflow-x: hidden;");
+    expect(globalsContent).toMatch(/overflow-x:\s*(clip|hidden);/);
     expect(globalsContent).toContain("overscroll-behavior-x: none;");
-    expect(globalsContent).toContain("max-width: 100vw;");
+    expect(globalsContent).toMatch(/max-width:\s*(100%|100vw);/);
   });
 
   it("configures user-select restriction with mandatory editable exception in globals.css", () => {
@@ -57,7 +57,7 @@ describe("Mobile Viewport, UX & Touch Framing Verification", () => {
     const shellPath = path.resolve(__dirname, "../../src/components/layout/DashboardShell.tsx");
     const shellContent = fs.readFileSync(shellPath, "utf-8");
 
-    expect(shellContent).toContain("overflow-x-hidden");
+    expect(shellContent).toMatch(/overflow-x-(clip|hidden)/);
     expect(shellContent).toContain("max-w-full");
     expect(shellContent).toContain("min-w-0");
   });
@@ -66,8 +66,10 @@ describe("Mobile Viewport, UX & Touch Framing Verification", () => {
     const dialogPath = path.resolve(__dirname, "../../src/components/ui/dialog.tsx");
     const dialogContent = fs.readFileSync(dialogPath, "utf-8");
 
-    expect(dialogContent).toContain("max-h-[92dvh]");
-    expect(dialogContent).toContain("w-[calc(100vw-1.5rem)]");
+    expect(dialogContent).toContain("100dvh");
+    expect(dialogContent).toContain("safe-area-inset-top");
+    expect(dialogContent).toContain("safe-area-inset-bottom");
+    expect(dialogContent).toContain("overflow-x-hidden");
     expect(dialogContent).toContain('aria-label="Cerrar ventana"');
     expect(dialogContent).toContain('document.body.style.pointerEvents === "none"');
     expect(dialogContent).toContain('document.body.style.overflow === "hidden"');

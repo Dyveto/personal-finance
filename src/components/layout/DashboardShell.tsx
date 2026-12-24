@@ -108,7 +108,7 @@ export function DashboardShell({
   }, [mobileMenuOpen]);
 
   return (
-    <div className="flex h-screen h-[100dvh] bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-[#F8FAFC] overflow-hidden transition-colors duration-300">
+    <div className="flex min-h-dvh h-dvh w-full max-w-full bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-[#F8FAFC] overflow-x-clip overflow-y-hidden transition-colors duration-300">
       {/* Sidebar fijo en escritorio */}
       <div className="hidden md:flex md:flex-shrink-0">
         <Sidebar />
@@ -130,9 +130,9 @@ export function DashboardShell({
           />
 
           {/* Contenido del drawer */}
-          <div className="relative flex flex-col w-72 max-w-[80vw] h-full bg-white dark:bg-[#131B2E] border-r border-slate-200 dark:border-white/[0.08] shadow-2xl z-10 animate-in slide-in-from-left duration-200">
+          <div className="relative flex flex-col w-72 max-w-[80vw] h-full min-h-0 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] bg-white dark:bg-[#131B2E] border-r border-slate-200 dark:border-white/[0.08] shadow-2xl z-10 animate-in slide-in-from-left duration-200">
             {/* Botón de cierre */}
-            <div className="absolute top-3 right-3 z-20">
+            <div className="absolute top-[max(12px,env(safe-area-inset-top))] right-3 z-20">
               <Button
                 variant="ghost"
                 size="icon"
@@ -160,7 +160,7 @@ export function DashboardShell({
         <InteractiveDotField />
         <Header onMenuToggle={() => setMobileMenuOpen(true)} />
 
-        <main className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full min-w-0 px-4 py-6 md:px-8 md:py-8 focus:outline-none">
+        <main className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-clip touch-scroll w-full max-w-full min-w-0 pt-6 md:pt-8 safe-main focus:outline-none">
           <div className="w-full max-w-7xl mx-auto min-w-0 h-auto">{children}</div>
         </main>
       </div>

@@ -670,6 +670,9 @@ export type RevertStatementPaymentInput = z.infer<typeof RevertStatementPaymentS
  */
 export const DEFAULT_DASHBOARD_WIDGET_ORDER = [
   "kpi_summary",
+  "period_metrics",
+  "period_records",
+  "pockets_summary",
   "financial_charts",
   "installment_projections",
   "active_accounts",

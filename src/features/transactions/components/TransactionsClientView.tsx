@@ -645,10 +645,10 @@ export function TransactionsClientView({
                 <span>Nueva Transacción</span>
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-              <DialogHeader>
-                <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Registrar Transacción</DialogTitle>
-                <DialogDescription className="text-xs text-slate-500 dark:text-[#94A3B8]">
+            <DialogContent className="left-0 right-0 translate-x-0 mx-3 sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:mx-auto w-auto max-w-[calc(100vw-max(1.5rem,env(safe-area-inset-left))-max(1.5rem,env(safe-area-inset-right)))] sm:w-full sm:max-w-lg max-h-[calc(100dvh-max(1.5rem,env(safe-area-inset-top))-max(1.5rem,env(safe-area-inset-bottom)))] overflow-y-auto overflow-x-hidden touch-scroll box-border bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-5 sm:p-6">
+              <DialogHeader className="text-left pr-6">
+                <DialogTitle className="text-xl font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Registrar Transacción</DialogTitle>
+                <DialogDescription className="text-sm text-slate-600 dark:text-[#CBD5E1]">
                   Ingresa los detalles del movimiento. En tarjetas de crédito puedes diferir a cuotas.
                 </DialogDescription>
               </DialogHeader>
@@ -1706,10 +1706,10 @@ export function TransactionsClientView({
         open={Boolean(editingTransaction)}
         onOpenChange={(open) => !open && setEditingTransaction(null)}
       >
-        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-          <DialogHeader>
-            <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Transacción</DialogTitle>
-            <DialogDescription className="text-xs text-slate-500 dark:text-[#94A3B8]">
+        <DialogContent className="left-0 right-0 translate-x-0 mx-3 sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:mx-auto w-auto max-w-[calc(100vw-max(1.5rem,env(safe-area-inset-left))-max(1.5rem,env(safe-area-inset-right)))] sm:w-full sm:max-w-lg max-h-[calc(100dvh-max(1.5rem,env(safe-area-inset-top))-max(1.5rem,env(safe-area-inset-bottom)))] overflow-y-auto overflow-x-hidden touch-scroll box-border bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-5 sm:p-6">
+          <DialogHeader className="text-left pr-6">
+            <DialogTitle className="text-xl font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Transacción</DialogTitle>
+            <DialogDescription className="text-sm text-slate-600 dark:text-[#CBD5E1]">
               Modifica los detalles del movimiento. Los saldos de las cuentas se recalcularán automáticamente.
             </DialogDescription>
           </DialogHeader>

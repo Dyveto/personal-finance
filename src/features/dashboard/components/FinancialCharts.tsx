@@ -21,7 +21,6 @@ import {
   BarChart3,
   CalendarRange,
   Calendar,
-  CalendarDays,
   Layers,
   ChevronLeft,
   ChevronRight,
@@ -795,25 +794,8 @@ export function FinancialCharts({
         </div>
       )}
 
-      {/* Tarjetas de Promedio diario y "Te quedó" reactivas al período activo */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="surface-card p-4 rounded-2xl flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
-              Promedio diario ({periodSummary.label})
-            </p>
-            <p className="text-xl font-heading font-extrabold text-slate-900 dark:text-[#F8FAFC] mt-0.5 truncate">
-              {formatMoneyCOP(activePeriodMetrics.dailyAverageExpense)}
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
-              Gasto real promedio por día del período
-            </p>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center flex-shrink-0">
-            <CalendarDays className="w-5 h-5 text-amber-600 dark:text-[#D4AF37]" />
-          </div>
-        </div>
-
+      {/* Tarjeta "Te quedó" reactiva al período activo */}
+      <div className="grid grid-cols-1 gap-4">
         <div className="surface-card p-4 rounded-2xl flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
@@ -927,7 +909,7 @@ export function FinancialCharts({
         )}
       </div>
 
-      {/* Gastos de trabajo / reembolsables reactivos al período */}
+      {/* Gastos reembolsables reactivos al período */}
       {(parseFloat(activePeriodMetrics.reimbursementsSummary.reimbursableExpensesTotal) > 0 ||
         parseFloat(activePeriodMetrics.reimbursementsSummary.reimbursementsRecoveredTotal) > 0) && (
         <div className="surface-card p-4 rounded-2xl space-y-3">
@@ -935,7 +917,7 @@ export function FinancialCharts({
             <div className="flex items-center gap-2">
               <Briefcase className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
               <h3 className="text-xs font-heading font-bold uppercase tracking-wider text-slate-700 dark:text-[#E2E8F0]">
-                Gastos de trabajo / reembolsables ({periodSummary.label})
+                Gastos reembolsables ({periodSummary.label})
               </h3>
             </div>
             <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
@@ -946,7 +928,7 @@ export function FinancialCharts({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06]">
               <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
-                Gastos de trabajo
+                Gastos reembolsables
               </span>
               <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
                 {formatMoneyCOP(activePeriodMetrics.reimbursementsSummary.reimbursableExpensesTotal)}

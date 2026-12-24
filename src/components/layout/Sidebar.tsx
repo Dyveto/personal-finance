@@ -100,7 +100,7 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
       </div>
 
       {/* Navigation Links */}
-      <nav className="flex-1 px-3 py-6 space-y-1.5 overflow-y-auto">
+      <nav className="flex-1 min-h-0 px-3 py-6 space-y-1.5 overflow-y-auto touch-scroll">
         <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-slate-400 dark:text-[#94A3B8] uppercase">
           Menú Principal
         </div>

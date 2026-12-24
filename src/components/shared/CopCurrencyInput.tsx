@@ -30,6 +30,8 @@ export interface CopCurrencyInputProps {
   showCurrencyCode?: boolean;
   /** Permite ingresar una única coma `,` como separador decimal (hasta 2 decimales). */
   allowDecimals?: boolean;
+  /** Clases opcionales para el input interno (ej. `text-base` en modales móviles). */
+  inputClassName?: string;
 }
 
 /**
@@ -54,6 +56,7 @@ export function CopCurrencyInput({
   showStepButtons = true,
   showCurrencyCode = true,
   allowDecimals = false,
+  inputClassName,
 }: CopCurrencyInputProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const pendingCursorTokensRef = React.useRef<number | null>(null);
@@ -207,7 +210,10 @@ export function CopCurrencyInput({
         disabled={disabled}
         required={required}
         aria-label={name || id || "Monto en COP"}
-        className="w-full h-full bg-transparent text-base md:text-xs font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none min-w-0 pr-1"
+        className={cn(
+          "w-full h-full bg-transparent text-base md:text-xs font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none min-w-0 pr-1",
+          inputClassName
+        )}
       />
 
       {showCurrencyCode && (

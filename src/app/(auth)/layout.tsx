@@ -3,7 +3,7 @@ import { BrandLogo } from "@/components/shared/BrandLogo";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen w-full flex flex-col justify-center items-center bg-slate-50 dark:bg-slate-950 p-4 sm:p-6 lg:p-8">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip flex flex-col justify-center items-center bg-slate-50 dark:bg-slate-950 pt-[max(16px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] pl-[max(16px,env(safe-area-inset-left))] pr-[max(16px,env(safe-area-inset-right))] sm:p-6 lg:p-8">
       {/* Logo & Marca Oficial */}
       <div className="mb-8 text-center flex justify-center">
         <BrandLogo variant="full" size="xl" href="/" priority />

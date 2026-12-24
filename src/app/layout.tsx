@@ -38,7 +38,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es" className="dark h-full" suppressHydrationWarning>
+    <html lang="es" className="dark min-h-dvh overflow-x-clip" suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -57,7 +57,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="h-full bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-[#F8FAFC] antialiased font-sans selection:bg-amber-500/30 dark:selection:bg-[#D4AF37]/30 selection:text-amber-950 dark:selection:text-amber-100 transition-colors duration-300">
+      <body className="min-h-dvh overflow-x-clip bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-[#F8FAFC] antialiased font-sans selection:bg-amber-500/30 dark:selection:bg-[#D4AF37]/30 selection:text-amber-950 dark:selection:text-amber-100 transition-colors duration-300">
         {children}
       </body>
     </html>
