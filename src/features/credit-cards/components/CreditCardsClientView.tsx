@@ -444,8 +444,8 @@ export function CreditCardsClientView({
         open={Boolean(editingCard)}
         onOpenChange={(open) => !open && setEditingCard(null)}
       >
-        <DialogContent className="sm:max-w-md bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-          <DialogHeader>
+        <DialogContent className="max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0 bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 pr-12 border-b border-slate-200 dark:border-white/[0.08] text-left">
             <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Tarjeta de Crédito</DialogTitle>
             <DialogDescription className="text-xs text-slate-600 dark:text-[#94A3B8]">
               Modifica el cupo, fecha de corte o fecha límite de pago de tu tarjeta.

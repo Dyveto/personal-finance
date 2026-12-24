@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { Menu, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NotificationBell } from "@/components/layout/NotificationBell";
@@ -10,7 +11,21 @@ interface HeaderProps {
   title?: string;
 }
 
-export function Header({ onMenuToggle, title = "Dashboard Financiero" }: HeaderProps) {
+const ROUTE_TITLES: Record<string, string> = {
+  "/": "Dashboard Financiero",
+  "/accounts": "Cuentas y Bolsillos",
+  "/credit-cards": "Tarjetas de Crédito",
+  "/transactions": "Transacciones y Movimientos",
+  "/categories": "Categorías",
+};
+
+export function Header({ onMenuToggle, title }: HeaderProps) {
+  const pathname = usePathname() || "/";
+  const resolvedTitle =
+    title ??
+    ROUTE_TITLES[pathname] ??
+    Object.entries(ROUTE_TITLES).find(([route]) => route !== "/" && pathname.startsWith(route))?.[1] ??
+    "Dashboard Financiero";
   return (
     <header className="sticky top-0 z-20 flex items-center justify-between h-16 px-4 md:px-8 border-b border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#0B0F19]/80 backdrop-blur-md transition-colors">
       <div className="flex items-center gap-3">
@@ -31,7 +46,7 @@ export function Header({ onMenuToggle, title = "Dashboard Financiero" }: HeaderP
 
         <div>
           <h1 className="text-base md:text-lg font-heading font-bold text-slate-900 dark:text-[#F8FAFC] leading-tight">
-            {title}
+            {resolvedTitle}
           </h1>
           <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] hidden sm:block">
             Moneda: COP · Zona horaria: America/Bogota

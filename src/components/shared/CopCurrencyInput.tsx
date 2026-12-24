@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import {
   COP_DEFAULT_STEP,
   formatCopThousands,
+  formatCopThousandsDecimal,
+  sanitizeCopDecimalInput,
   sanitizeCopIntegerInput,
   stepCopAmount,
 } from "@/lib/finance/cop-input";
@@ -13,9 +15,9 @@ import {
 export interface CopCurrencyInputProps {
   id?: string;
   name?: string;
-  /** Cadena de dígitos enteros sin formato (ej. `"1500000"` o `""`). */
+  /** Cadena sin formato (ej. `"1500000"`, `"1500000,90"` si `allowDecimals`, o `""`). */
   value: string;
-  /** Emite la cadena de dígitos enteros sin formato (ej. `"1500000"`). */
+  /** Emite la cadena sin formato (ej. `"1500000"` o `"1500000,90"` si `allowDecimals`). */
   onValueChange: (rawDigits: string) => void;
   min?: number;
   max?: number;
@@ -26,12 +28,14 @@ export interface CopCurrencyInputProps {
   className?: string;
   showStepButtons?: boolean;
   showCurrencyCode?: boolean;
+  /** Permite ingresar una única coma `,` como separador decimal (hasta 2 decimales). */
+  allowDecimals?: boolean;
 }
 
 /**
- * Entrada monetaria controlada en Pesos Colombianos (COP) sin centavos:
+ * Entrada monetaria controlada en Pesos Colombianos (COP):
  * - Formatea en vivo con separadores de miles (`1.500.000`) preservando la posición del cursor.
- * - Bloquea separadores decimales (`.` / `,` como centavos).
+ * - Por defecto bloquea separadores decimales; con `allowDecimals` permite una sola coma `,` (máx. 2 decimales).
  * - Incrementa/decrementa de 1.000 en 1.000 con ArrowUp/ArrowDown o botones integrados.
  * - Mantiene `font-size >= 16px` en móvil (`text-base md:text-xs`) para prevenir auto-zoom.
  */
@@ -49,60 +53,93 @@ export function CopCurrencyInput({
   className,
   showStepButtons = true,
   showCurrencyCode = true,
+  allowDecimals = false,
 }: CopCurrencyInputProps) {
   const inputRef = React.useRef<HTMLInputElement | null>(null);
-  const pendingCursorDigitsRef = React.useRef<number | null>(null);
+  const pendingCursorTokensRef = React.useRef<number | null>(null);
 
-  const cleanDigits = sanitizeCopIntegerInput(value);
-  const formattedValue = formatCopThousands(cleanDigits);
+  const cleanValue = allowDecimals
+    ? sanitizeCopDecimalInput(value)
+    : sanitizeCopIntegerInput(value);
+  const formattedValue = allowDecimals
+    ? formatCopThousandsDecimal(cleanValue)
+    : formatCopThousands(cleanValue);
 
   // Restaurar la posición del cursor después de formatear con puntos de miles
   React.useLayoutEffect(() => {
-    const targetDigits = pendingCursorDigitsRef.current;
-    if (targetDigits === null || !inputRef.current) return;
-    pendingCursorDigitsRef.current = null;
+    const targetTokens = pendingCursorTokensRef.current;
+    if (targetTokens === null || !inputRef.current) return;
+    pendingCursorTokensRef.current = null;
 
     const el = inputRef.current;
     if (document.activeElement !== el) return;
 
     const val = el.value;
-    if (targetDigits === 0) {
+    if (targetTokens === 0) {
       el.setSelectionRange(0, 0);
       return;
     }
 
-    let seenDigits = 0;
+    const tokenRegex = allowDecimals ? /[\d,]/ : /\d/;
+    let seenTokens = 0;
     let cursorPos = val.length;
     for (let i = 0; i < val.length; i++) {
-      if (/\d/.test(val[i])) {
-        seenDigits++;
-        if (seenDigits === targetDigits) {
+      if (tokenRegex.test(val[i])) {
+        seenTokens++;
+        if (seenTokens === targetTokens) {
           cursorPos = i + 1;
           break;
         }
       }
     }
     el.setSelectionRange(cursorPos, cursorPos);
-  }, [formattedValue]);
+  }, [formattedValue, allowDecimals]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
     const selectionEnd = e.target.selectionStart ?? raw.length;
-    const digitsBeforeCursor = raw.slice(0, selectionEnd).replace(/\D/g, "").length;
+    const beforeCursor = raw.slice(0, selectionEnd);
+    const tokensBeforeCursor = allowDecimals
+      ? beforeCursor.replace(/[^\d,]/g, "").length
+      : beforeCursor.replace(/\D/g, "").length;
 
-    const sanitized = sanitizeCopIntegerInput(raw);
-    pendingCursorDigitsRef.current = digitsBeforeCursor;
+    const sanitized = allowDecimals
+      ? sanitizeCopDecimalInput(raw)
+      : sanitizeCopIntegerInput(raw);
+    pendingCursorTokensRef.current = tokensBeforeCursor;
     onValueChange(sanitized);
   };
 
   const handleStep = (direction: "up" | "down") => {
     if (disabled) return;
-    const next = stepCopAmount(cleanDigits, direction, { step, min, max });
+    const next = stepCopAmount(cleanValue, direction, {
+      step,
+      min,
+      max,
+      allowDecimals,
+    });
     onValueChange(next);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "." || e.key === ",") {
+    if (allowDecimals) {
+      if (e.key === ".") {
+        // Los puntos se reservan para separadores de miles automáticos
+        e.preventDefault();
+        return;
+      }
+      if (e.key === ",") {
+        const el = e.currentTarget;
+        const start = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        const selected = el.value.slice(start, end);
+        // Permitir solo una coma decimal (salvo si la selección reemplaza la existente)
+        if (cleanValue.includes(",") && !selected.includes(",")) {
+          e.preventDefault();
+        }
+        return;
+      }
+    } else if (e.key === "." || e.key === ",") {
       // Bloquear entrada de separadores decimales / centavos
       e.preventDefault();
       return;
@@ -137,7 +174,7 @@ export function CopCurrencyInput({
         id={id}
         name={name}
         type="text"
-        inputMode="numeric"
+        inputMode={allowDecimals ? "decimal" : "numeric"}
         autoComplete="off"
         value={formattedValue}
         onChange={handleChange}

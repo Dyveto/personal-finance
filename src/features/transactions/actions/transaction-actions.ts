@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/server";
 import {
   CreateTransactionSchema,
@@ -993,15 +994,17 @@ export async function updateTransaction(
       targetDestAccount = destAcc;
     }
 
-    // 4. Recalcular monto base, 4x1000 según la cuenta destino y monto total con aritmética decimal
-    const oldGmfNum = existingTx.four_per_thousand_amount
-      ? Number(existingTx.four_per_thousand_amount)
-      : 0;
+    // 4. Recalcular monto base, 4x1000 según la cuenta origen y monto total con Decimal.js (NUMERIC(12,2))
+    const oldGmfDec = existingTx.four_per_thousand_amount
+      ? new Decimal(roundMoney(existingTx.four_per_thousand_amount))
+      : new Decimal(0);
+    const oldGmfNum = oldGmfDec.toNumber();
+    const oldAmountDec = new Decimal(roundMoney(existingTx.amount));
     const baseAmountStr =
       validated.amount !== undefined
         ? roundMoney(validated.amount)
-        : existingTx.is_four_per_thousand_applied && oldGmfNum > 0
-          ? subtractMoney(roundMoney(existingTx.amount), roundMoney(oldGmfNum))
+        : existingTx.is_four_per_thousand_applied && oldGmfDec.gt(0)
+          ? subtractMoney(roundMoney(existingTx.amount), oldGmfDec.toFixed(2))
           : roundMoney(existingTx.amount);
 
     const isGmfTaxed = Boolean(
@@ -1010,9 +1013,47 @@ export async function updateTransaction(
         (targetType === "expense" || targetType === "transfer")
     );
     const gmfFeeStr = calculateFourPerThousand(baseAmountStr, isGmfTaxed, targetType);
-    const gmfFeeNum = parseFloat(gmfFeeStr);
-    const hasGmfApplied = isGmfTaxed && gmfFeeNum > 0;
+    const gmfFeeDec = new Decimal(gmfFeeStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const gmfFeeNum = gmfFeeDec.toNumber();
+    const hasGmfApplied = isGmfTaxed && gmfFeeDec.gt(0);
     const totalAmountStr = hasGmfApplied ? addMoney(baseAmountStr, gmfFeeStr) : baseAmountStr;
+    const totalAmountDec = new Decimal(totalAmountStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+    // 4.1 Validación estricta de saldo suficiente en la cuenta origen para transferencias
+    //     (revierta previamente el efecto de la transacción anterior si involucra esta misma cuenta).
+    if (targetType === "transfer") {
+      let effectiveAvailableDec = new Decimal(roundMoney(targetAccount.current_balance));
+
+      if (existingTx.account_id === targetAccountId) {
+        if (existingTx.transaction_type === "income") {
+          effectiveAvailableDec = effectiveAvailableDec.minus(oldAmountDec);
+        } else {
+          // expense o transfer saliente: devolver total descontado (incluye oldGmf)
+          effectiveAvailableDec = effectiveAvailableDec.plus(oldAmountDec);
+        }
+      }
+
+      if (
+        existingTx.transaction_type === "transfer" &&
+        existingTx.destination_account_id === targetAccountId
+      ) {
+        // Caso intercambio A -> B a B -> A: revertir el abono neto previo en B antes de debitar como nuevo origen
+        const oldPrincipalDec =
+          existingTx.is_four_per_thousand_applied && oldGmfDec.gt(0)
+            ? Decimal.max(0, oldAmountDec.minus(oldGmfDec))
+            : oldAmountDec;
+        effectiveAvailableDec = effectiveAvailableDec.minus(oldPrincipalDec);
+      }
+
+      effectiveAvailableDec = effectiveAvailableDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+      if (effectiveAvailableDec.lt(totalAmountDec)) {
+        return {
+          success: false,
+          error: `Saldo insuficiente en la cuenta origen para esta transferencia. Disponible: $${effectiveAvailableDec.toFixed(2)} COP, requerido: $${totalAmountDec.toFixed(2)} COP${hasGmfApplied ? ` (incluye $${gmfFeeDec.toFixed(2)} COP de 4x1000)` : ""}.`,
+        };
+      }
+    }
 
     const finalDescription = validated.description ?? existingTx.description;
     const finalTransactionDate = validated.transaction_date ?? existingTx.transaction_date;
@@ -1030,14 +1071,134 @@ export async function updateTransaction(
       validated.is_four_per_thousand_applied !== undefined
         ? validated.is_four_per_thousand_applied
         : hasGmfApplied;
-    const finalAmountNum = parseFloat(totalAmountStr);
+    const finalAmountNum = totalAmountDec.toNumber();
 
     let updatedTx: TransactionRow;
 
-    // 5. Ejecutar actualización atómica vía RPC transaccional en PostgreSQL cuando esté disponible
+    // 5. Ejecutar actualización atómica:
+    //    - Si la edición involucra una transferencia (anterior o nueva) con cambio estructural
+    //      en cuenta origen, cuenta destino, monto o tipo, en Supabase real (hasRpc) ejecutamos
+    //      reemplazo explícito tipo borrar-y-crear (DELETE + INSERT) sin mezclar con update_transaction_atomic.
+    //      Así los triggers AFTER DELETE / AFTER INSERT recalculan de forma limpia y determinista
+    //      tanto old_source/old_dest (revirtiendo old_amount + old_gmf y old_principal) como new_source/new_dest,
+    //      evitando conflictos si la RPC remota no está alineada.
     const hasRpc = typeof (supabase as unknown as Record<string, unknown>).rpc === "function";
+    const isTransferInvolved =
+      existingTx.transaction_type === "transfer" || targetType === "transfer";
+    const hasTransferStructuralChange =
+      isTransferInvolved &&
+      (existingTx.account_id !== targetAccountId ||
+        (existingTx.destination_account_id ?? null) !== (targetDestinationAccountId ?? null) ||
+        !oldAmountDec.eq(totalAmountDec) ||
+        existingTx.transaction_type !== targetType);
 
-    if (hasRpc) {
+    if (hasRpc && hasTransferStructuralChange) {
+      // Respaldar categorías pivote antes de DELETE (ON DELETE CASCADE en transaction_categories)
+      let categoryIdsToRestore: string[] = resolvedCategoryIds ? [...resolvedCategoryIds] : [];
+      if (categoryIdsToRestore.length === 0) {
+        const { data: existingPivot } = await supabase
+          .from("transaction_categories")
+          .select("category_id")
+          .eq("transaction_id", transactionId)
+          .eq("user_id", user.id);
+
+        if (existingPivot && existingPivot.length > 0) {
+          categoryIdsToRestore = existingPivot.map((row) => row.category_id);
+        } else if (resolvedCategoryId) {
+          categoryIdsToRestore = [resolvedCategoryId];
+        }
+      }
+
+      // 1) Reversión exacta equivalente a deleteTransaction: DELETE dispara AFTER DELETE
+      //    recalculando old_source (devuelve old_amount = base + old_gmf) y old_dest (resta old_principal).
+      const { error: deleteErr } = await supabase
+        .from("transactions")
+        .delete()
+        .eq("id", transactionId)
+        .eq("user_id", user.id);
+
+      if (deleteErr) {
+        return {
+          success: false,
+          error: `No se pudo revertir la transferencia anterior para editarla: ${deleteErr.message}`,
+        };
+      }
+
+      // 2) Aplicación equivalente a createTransaction: INSERT con el mismo id dispara AFTER INSERT
+      //    recalculando new_source (debita new_amount + new_gmf) y new_dest (acredita new_base).
+      const replacementPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
+        id: existingTx.id,
+        user_id: user.id,
+        account_id: targetAccountId,
+        destination_account_id: targetType === "transfer" ? targetDestinationAccountId : null,
+        category_id: resolvedCategoryId,
+        description: finalDescription,
+        amount: finalAmountNum,
+        transaction_type: targetType,
+        transaction_date: finalTransactionDate,
+        installment_count: finalInstallmentCount,
+        is_installment: finalIsInstallment,
+        is_paid: finalIsPaid,
+        four_per_thousand_amount: finalGmfAmount,
+        is_four_per_thousand_applied: finalGmfApplied,
+        is_reimbursement:
+          validated.is_reimbursement !== undefined
+            ? validated.is_reimbursement
+            : existingTx.is_reimbursement,
+        is_loan_principal:
+          validated.is_loan_principal !== undefined
+            ? validated.is_loan_principal
+            : existingTx.is_loan_principal,
+        notes: finalNotes ?? null,
+        created_at: existingTx.created_at,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data: recreatedTx, error: recreateErr } = await supabase
+        .from("transactions")
+        .insert(replacementPayload)
+        .select()
+        .single();
+
+      if (recreateErr || !recreatedTx) {
+        // Red de seguridad: restaurar la transacción original si falla el INSERT de reemplazo
+        const rollbackPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
+          id: existingTx.id,
+          user_id: existingTx.user_id,
+          account_id: existingTx.account_id,
+          destination_account_id: existingTx.destination_account_id,
+          category_id: existingTx.category_id,
+          description: existingTx.description,
+          amount: existingTx.amount,
+          transaction_type: existingTx.transaction_type,
+          transaction_date: existingTx.transaction_date,
+          installment_count: existingTx.installment_count,
+          is_installment: existingTx.is_installment,
+          is_paid: existingTx.is_paid,
+          four_per_thousand_amount: existingTx.four_per_thousand_amount,
+          is_four_per_thousand_applied: existingTx.is_four_per_thousand_applied,
+          is_reimbursement: existingTx.is_reimbursement,
+          is_loan_principal: existingTx.is_loan_principal,
+          notes: existingTx.notes,
+          created_at: existingTx.created_at,
+          updated_at: existingTx.updated_at,
+        };
+        await supabase.from("transactions").insert(rollbackPayload);
+        if (categoryIdsToRestore.length > 0) {
+          await syncTransactionCategoriesPivot(supabase, user.id, existingTx.id, categoryIdsToRestore);
+        }
+        return {
+          success: false,
+          error: `No se pudo aplicar la nueva transferencia tras revertir la anterior: ${recreateErr?.message || "Unknown insert error"}`,
+        };
+      }
+
+      if (categoryIdsToRestore.length > 0 && (!resolvedCategoryIds || resolvedCategoryIds.length === 0)) {
+        resolvedCategoryIds = categoryIdsToRestore;
+      }
+
+      updatedTx = recreatedTx;
+    } else if (hasRpc) {
       const { data: rpcTx, error: rpcError } = await supabase.rpc("update_transaction_atomic", {
         p_transaction_id: transactionId,
         p_account_id: targetAccountId,

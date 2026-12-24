@@ -3,14 +3,19 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   COP_DEFAULT_STEP,
+  copDecimalStringToCanonical,
   formatCopThousands,
+  formatCopThousandsDecimal,
   normalizeCopInitialValue,
+  sanitizeCopDecimalInput,
   sanitizeCopIntegerInput,
   stepCopAmount,
 } from "@/lib/finance/cop-input";
 import {
   IntegerCopMoneySchema,
   NonNegativeIntegerCopMoneySchema,
+  NonNegativeMoneySchema,
+  PositiveMoneySchema,
 } from "@/lib/validations/finance";
 
 describe("COP Currency Input & Thousands Formatting (No Cents, Step 1.000)", () => {
@@ -78,16 +83,119 @@ describe("COP Currency Input & Thousands Formatting (No Cents, Step 1.000)", () 
   });
 
   describe("CopCurrencyInput component contract", () => {
-    it("uses numeric inputMode, >=16px mobile font-size, blocks '.' and ',', and steps by 1.000", () => {
+    it("supports optional allowDecimals with decimal inputMode, >=16px mobile font-size, comma handling, and step 1.000", () => {
       const compPath = path.resolve(__dirname, "../../src/components/shared/CopCurrencyInput.tsx");
       const content = fs.readFileSync(compPath, "utf-8");
 
-      expect(content).toContain('inputMode="numeric"');
+      expect(content).toContain("allowDecimals?: boolean");
+      expect(content).toContain('inputMode={allowDecimals ? "decimal" : "numeric"}');
       expect(content).toContain("text-base md:text-xs");
       expect(content).toContain('e.key === "." || e.key === ","');
       expect(content).toContain('e.key === "ArrowUp"');
       expect(content).toContain('e.key === "ArrowDown"');
       expect(content).toContain("COP");
+    });
+  });
+
+  describe("Optional comma decimal mode (allowDecimals) for account balances", () => {
+    it("sanitizes comma decimal input allowing only one comma and up to 2 decimals", () => {
+      expect(sanitizeCopDecimalInput("1.500.000,90")).toBe("1500000,90");
+      expect(sanitizeCopDecimalInput("1500,52")).toBe("1500,52");
+      expect(sanitizeCopDecimalInput("1500,529")).toBe("1500,52");
+      expect(sanitizeCopDecimalInput("1500,,52")).toBe("1500,52");
+      expect(sanitizeCopDecimalInput("1500,5,2")).toBe("1500,52");
+      expect(sanitizeCopDecimalInput("1500,")).toBe("1500,");
+      expect(sanitizeCopDecimalInput(",5")).toBe("0,5");
+      expect(sanitizeCopDecimalInput("000500,9")).toBe("500,9");
+      expect(sanitizeCopDecimalInput("000")).toBe("0");
+      expect(sanitizeCopDecimalInput("abc")).toBe("");
+    });
+
+    it("formats integer part with thousands dots while preserving comma and cents", () => {
+      expect(formatCopThousandsDecimal("1500000,90")).toBe("1.500.000,90");
+      expect(formatCopThousandsDecimal("1500000,9")).toBe("1.500.000,9");
+      expect(formatCopThousandsDecimal("1500000,")).toBe("1.500.000,");
+      expect(formatCopThousandsDecimal("1500000")).toBe("1.500.000");
+      expect(formatCopThousandsDecimal("0,52")).toBe("0,52");
+    });
+
+    it("normalizes DB numeric/decimal balances preserving .90 and .52 cents when allowDecimals is true", () => {
+      expect(normalizeCopInitialValue(1500000.9, { allowDecimals: true })).toBe("1500000,90");
+      expect(normalizeCopInitialValue("1500000.52", { allowDecimals: true })).toBe("1500000,52");
+      expect(normalizeCopInitialValue("1500000.00", { allowDecimals: true })).toBe("1500000");
+      expect(normalizeCopInitialValue("1.500.000,52", { allowDecimals: true })).toBe("1500000,52");
+    });
+
+    it("converts comma decimal strings to canonical dot format using Decimal.js", () => {
+      expect(copDecimalStringToCanonical("1500000,90")).toBe("1500000.90");
+      expect(copDecimalStringToCanonical("1500000,9")).toBe("1500000.90");
+      expect(copDecimalStringToCanonical("1500000,52")).toBe("1500000.52");
+      expect(copDecimalStringToCanonical("1500000,")).toBe("1500000.00");
+      expect(copDecimalStringToCanonical("1500000")).toBe("1500000.00");
+      expect(copDecimalStringToCanonical("")).toBe("");
+    });
+
+    it("steps by 1.000 in the integer part while preserving exact cents", () => {
+      expect(stepCopAmount("1500,52", "up", { allowDecimals: true })).toBe("2500,52");
+      expect(stepCopAmount("1500,52", "down", { allowDecimals: true })).toBe("500,52");
+      expect(stepCopAmount("500,90", "down", { min: 0, allowDecimals: true })).toBe("0");
+      expect(stepCopAmount("49500,52", "up", { max: 50000, allowDecimals: true })).toBe("50000");
+    });
+
+    it("preserves up to 2 decimal places and rejects > 2 decimals in NonNegativeMoneySchema", () => {
+      const ok1 = NonNegativeMoneySchema.safeParse("1500000,90");
+      expect(ok1.success).toBe(true);
+      if (ok1.success) expect(ok1.data).toBe(1500000.9);
+
+      const ok2 = NonNegativeMoneySchema.safeParse("1.500.000,52");
+      expect(ok2.success).toBe(true);
+      if (ok2.success) expect(ok2.data).toBe(1500000.52);
+
+      expect(NonNegativeMoneySchema.safeParse("1500,523").success).toBe(false);
+      expect(NonNegativeMoneySchema.safeParse("1500.523").success).toBe(false);
+      expect(NonNegativeMoneySchema.safeParse("-100,50").success).toBe(false);
+    });
+
+    it("handles formatted COP decimal strings (171.224,17 and 1.792,90) and rejects > 2 decimals in PositiveMoneySchema", () => {
+      expect(sanitizeCopDecimalInput("171.224,17")).toBe("171224,17");
+      expect(formatCopThousandsDecimal("171224,17")).toBe("171.224,17");
+      expect(normalizeCopInitialValue("171.224,17", { allowDecimals: true })).toBe("171224,17");
+      expect(copDecimalStringToCanonical("171224,17")).toBe("171224.17");
+
+      expect(sanitizeCopDecimalInput("1.792,90")).toBe("1792,90");
+      expect(formatCopThousandsDecimal("1792,90")).toBe("1.792,90");
+      expect(copDecimalStringToCanonical("1792,90")).toBe("1792.90");
+
+      const pos1 = PositiveMoneySchema.safeParse("171.224,17");
+      expect(pos1.success).toBe(true);
+      if (pos1.success) expect(pos1.data).toBe(171224.17);
+
+      const pos2 = PositiveMoneySchema.safeParse("1.792,90");
+      expect(pos2.success).toBe(true);
+      if (pos2.success) expect(pos2.data).toBe(1792.9);
+
+      expect(PositiveMoneySchema.safeParse("171.224,179").success).toBe(false);
+      expect(PositiveMoneySchema.safeParse("1792,901").success).toBe(false);
+    });
+
+    it("enables allowDecimals across AccountForm and TransactionForm monetary inputs", () => {
+      const accountFormPath = path.resolve(
+        __dirname,
+        "../../src/features/accounts/components/AccountForm.tsx"
+      );
+      const txFormPath = path.resolve(
+        __dirname,
+        "../../src/features/transactions/components/TransactionForm.tsx"
+      );
+      const accountContent = fs.readFileSync(accountFormPath, "utf-8");
+      const txContent = fs.readFileSync(txFormPath, "utf-8");
+
+      const accountAllowMatches = accountContent.match(/\ballowDecimals\b/g) || [];
+      expect(accountAllowMatches.length).toBeGreaterThanOrEqual(3);
+      expect(accountContent).toContain("copDecimalStringToCanonical");
+
+      expect(txContent).toContain("allowDecimals");
+      expect(txContent).toContain("copDecimalStringToCanonical");
     });
   });
 });

@@ -6,8 +6,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import Decimal from "decimal.js";
 import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
-import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
+import {
+  copDecimalStringToCanonical,
+  normalizeCopInitialValue,
+} from "@/lib/finance/cop-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -45,7 +49,7 @@ const TransactionFormSchema = z
       .string()
       .trim()
       .min(1, "Ingresa un monto")
-      .regex(/^\d+$/, "Ingresa un monto entero en COP sin centavos (ej. 50000)"),
+      .regex(/^\d+(,\d{1,2})?$/, "Ingresa un monto válido en COP (hasta 2 decimales con coma, ej. 50000 o 50000,90)"),
     transaction_type: z.enum(["income", "expense", "transfer"], {
       message: "Selecciona el tipo de transacción",
     }),
@@ -60,8 +64,9 @@ const TransactionFormSchema = z
     notes: z.string().trim().max(1000).optional().or(z.literal("")),
   })
   .superRefine((data, ctx) => {
-    const amt = parseFloat(data.amount || "0");
-    if (isNaN(amt) || amt <= 0) {
+    const canonicalAmt = copDecimalStringToCanonical(data.amount || "");
+    const amt = canonicalAmt ? new Decimal(canonicalAmt) : new Decimal(0);
+    if (amt.lte(0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["amount"],
@@ -194,9 +199,9 @@ export function TransactionForm({
       new_category_name: prefillData?.new_category_name || "",
       description: initialData?.description || prefillData?.description || "",
       amount: initialData?.amount
-        ? normalizeCopInitialValue(initialData.amount)
+        ? normalizeCopInitialValue(initialData.amount, { allowDecimals: true })
         : prefillData?.amount
-          ? normalizeCopInitialValue(prefillData.amount)
+          ? normalizeCopInitialValue(prefillData.amount, { allowDecimals: true })
           : "",
       transaction_type:
         initialData?.transaction_type || prefillData?.transaction_type || "expense",
@@ -216,7 +221,8 @@ export function TransactionForm({
       if (prefillData.account_id !== undefined) setValue("account_id", prefillData.account_id);
       if (prefillData.category_id !== undefined) setValue("category_id", prefillData.category_id);
       if (prefillData.description !== undefined) setValue("description", prefillData.description);
-      if (prefillData.amount !== undefined) setValue("amount", normalizeCopInitialValue(prefillData.amount));
+      if (prefillData.amount !== undefined)
+        setValue("amount", normalizeCopInitialValue(prefillData.amount, { allowDecimals: true }));
       if (prefillData.transaction_type !== undefined) setValue("transaction_type", prefillData.transaction_type);
       if (prefillData.transaction_date !== undefined) setValue("transaction_date", prefillData.transaction_date);
       if (prefillData.notes !== undefined) setValue("notes", prefillData.notes);
@@ -289,9 +295,10 @@ export function TransactionForm({
   // Cálculo en vivo de cuotas para previsualización
   const installmentPreview = useMemo(() => {
     if (!isCreditCard || !isInstallment) return null;
-    const amt = parseFloat(currentAmount);
+    const canonicalAmt = copDecimalStringToCanonical(currentAmount || "");
+    const amt = canonicalAmt ? new Decimal(canonicalAmt).toNumber() : 0;
     const count = parseInt(currentInstallments, 10);
-    if (isNaN(amt) || amt <= 0 || isNaN(count) || count < 1) return null;
+    if (!Number.isFinite(amt) || amt <= 0 || isNaN(count) || count < 1) return null;
 
     try {
       const splits = splitInstallments(roundMoney(amt), count);
@@ -323,8 +330,9 @@ export function TransactionForm({
     ) {
       return null;
     }
-    const amt = parseFloat(currentAmount);
-    if (isNaN(amt) || amt <= 0) return null;
+    const canonicalAmt = copDecimalStringToCanonical(currentAmount || "");
+    const amt = canonicalAmt ? new Decimal(canonicalAmt).toNumber() : 0;
+    if (!Number.isFinite(amt) || amt <= 0) return null;
 
     try {
       return breakdownFourPerThousand(amt, true, selectedType);
@@ -367,6 +375,9 @@ export function TransactionForm({
 
       let createdOrUpdated: TransactionCreatedResult | undefined;
 
+      const canonicalAmount = copDecimalStringToCanonical(values.amount || "0") || "0.00";
+      const numericAmount = new Decimal(canonicalAmount).toDecimalPlaces(2).toNumber();
+
       if (initialData) {
         // Edición de transacción existente
         const payload = {
@@ -377,7 +388,7 @@ export function TransactionForm({
           categoryIds: categoryIdsVal,
           new_category_name: newCategoryTrimmed,
           description: values.description,
-          amount: parseFloat(values.amount),
+          amount: numericAmount,
           transaction_type: values.transaction_type,
           transaction_date: values.transaction_date,
           installment_count: isInstallmentActive ? count : 1,
@@ -418,7 +429,7 @@ export function TransactionForm({
           categoryIds: categoryIdsVal,
           new_category_name: newCategoryTrimmed,
           description: values.description,
-          amount: parseFloat(values.amount),
+          amount: numericAmount,
           transaction_date: values.transaction_date,
           installment_count: count,
           paid_installments_count: paidCount,
@@ -456,7 +467,7 @@ export function TransactionForm({
           categoryIds: categoryIdsVal,
           new_category_name: newCategoryTrimmed,
           description: values.description,
-          amount: parseFloat(values.amount),
+          amount: numericAmount,
           transaction_type: values.transaction_type,
           transaction_date: values.transaction_date,
           is_installment: false,
@@ -676,6 +687,7 @@ export function TransactionForm({
             onValueChange={(val) => setValue("amount", val, { shouldValidate: true })}
             min={0}
             placeholder="100.000"
+            allowDecimals
           />
           {errors.amount && <p className="text-xs text-rose-500">{errors.amount.message}</p>}
         </div>

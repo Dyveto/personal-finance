@@ -846,6 +846,360 @@ describe("QA & Security: Transferencias entre cuentas, 4x1000, Reversión, RLS y
       );
     });
 
+    it("updateTransaction cambia solo destination_account_id (Bancolombia -> Nequi a Bancolombia -> Efectivo sin 4x1000)", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+
+      const updateSameOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateOldDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateNewDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: txId,
+                    user_id: validUserId,
+                    account_id: bancolombiaId,
+                    destination_account_id: nequiId,
+                    category_id: categoryId,
+                    description: "Envío",
+                    amount: 150000,
+                    transaction_type: "transfer",
+                    transaction_date: "2026-10-15",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                    four_per_thousand_amount: null,
+                    is_four_per_thousand_applied: false,
+                    notes: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: bancolombiaId,
+                    account_type: "bank",
+                    current_balance: 350000,
+                    is_active: true,
+                    has_four_per_thousand: false,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: cashId,
+                    account_type: "cash",
+                    current_balance: 20000,
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                select: vi.fn().mockReturnValue({
+                  single: vi.fn().mockResolvedValueOnce({
+                    data: {
+                      id: txId,
+                      user_id: validUserId,
+                      account_id: bancolombiaId,
+                      destination_account_id: cashId,
+                      category_id: categoryId,
+                      description: "Envío",
+                      amount: 150000,
+                      transaction_type: "transfer",
+                      transaction_date: "2026-10-15",
+                      is_installment: false,
+                      installment_count: 1,
+                      is_paid: false,
+                      four_per_thousand_amount: null,
+                      is_four_per_thousand_applied: false,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({ update: updateSameOriginMock })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: { id: nequiId, account_type: "bank", current_balance: 250000 },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({ update: updateOldDestMock })
+        .mockReturnValueOnce({ update: updateNewDestMock });
+
+      const res = await updateTransaction(txId, { destination_account_id: cashId });
+      expect(res.success).toBe(true);
+      expect(updateSameOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 350000 })
+      );
+      expect(updateOldDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 100000 })
+      );
+      expect(updateNewDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 170000 })
+      );
+    });
+
+    it("updateTransaction cambia solo account_id de Nu (con 4x1000) a Bancolombia (exenta)", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+
+      const updateOldOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateNewOriginMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+      const updateDestMock = vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValueOnce({ error: null }) }),
+      });
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: txId,
+                    user_id: validUserId,
+                    account_id: nuId,
+                    destination_account_id: nequiId,
+                    category_id: categoryId,
+                    description: "Envío",
+                    amount: 100400,
+                    transaction_type: "transfer",
+                    transaction_date: "2026-10-15",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                    four_per_thousand_amount: 400,
+                    is_four_per_thousand_applied: true,
+                    notes: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: bancolombiaId,
+                    account_type: "bank",
+                    current_balance: 500000,
+                    is_active: true,
+                    has_four_per_thousand: false,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: nequiId,
+                    account_type: "bank",
+                    current_balance: 300000,
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          update: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                select: vi.fn().mockReturnValue({
+                  single: vi.fn().mockResolvedValueOnce({
+                    data: {
+                      id: txId,
+                      user_id: validUserId,
+                      account_id: bancolombiaId,
+                      destination_account_id: nequiId,
+                      category_id: categoryId,
+                      description: "Envío",
+                      amount: 100000,
+                      transaction_type: "transfer",
+                      transaction_date: "2026-10-15",
+                      is_installment: false,
+                      installment_count: 1,
+                      is_paid: false,
+                      four_per_thousand_amount: null,
+                      is_four_per_thousand_applied: false,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: { id: nuId, account_type: "bank", current_balance: 399600 },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({ update: updateOldOriginMock })
+        .mockReturnValueOnce({ update: updateNewOriginMock })
+        .mockReturnValueOnce({ update: updateDestMock });
+
+      const res = await updateTransaction(txId, { account_id: bancolombiaId });
+      expect(res.success).toBe(true);
+      expect(updateOldOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 500000 })
+      );
+      expect(updateNewOriginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 400000 })
+      );
+      expect(updateDestMock).toHaveBeenCalledWith(
+        expect.objectContaining({ current_balance: 300000 })
+      );
+    });
+
+    it("updateTransaction rechaza edición por saldo insuficiente en la nueva cuenta origen (sin mutar BD)", async () => {
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+
+      const txUpdateSpy = vi.fn();
+
+      mockFrom
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: txId,
+                    user_id: validUserId,
+                    account_id: bancolombiaId,
+                    destination_account_id: nequiId,
+                    category_id: categoryId,
+                    description: "Envío",
+                    amount: 200000,
+                    transaction_type: "transfer",
+                    transaction_date: "2026-10-15",
+                    is_installment: false,
+                    installment_count: 1,
+                    is_paid: false,
+                    four_per_thousand_amount: null,
+                    is_four_per_thousand_applied: false,
+                    notes: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        // Nueva cuenta origen Nu con 200.500 (insuficiente para 200.000 + 800 de 4x1000)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: nuId,
+                    account_type: "bank",
+                    current_balance: 200500,
+                    is_active: true,
+                    has_four_per_thousand: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValueOnce({
+                  data: {
+                    id: cashId,
+                    account_type: "cash",
+                    current_balance: 10000,
+                    is_active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        })
+        .mockReturnValueOnce({ update: txUpdateSpy });
+
+      const res = await updateTransaction(txId, {
+        account_id: nuId,
+        destination_account_id: cashId,
+        amount: 200000,
+      });
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error).toContain("Saldo insuficiente");
+      }
+      expect(txUpdateSpy).not.toHaveBeenCalled();
+    });
+
     it("deleteTransaction revierte origen (+4x1000) y destino de una transferencia", async () => {
       mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
 
@@ -975,6 +1329,212 @@ describe("QA & Security: Transferencias entre cuentas, 4x1000, Reversión, RLS y
 
       expect(totalIncome).toBe(1000000);
       expect(totalExpense).toBe(120800); // 120.000 + 800 GMF (NO 320.800)
+    });
+  });
+
+  describe("Equivalencia exacta: editar transferencia vs. borrar y crear desde cero", () => {
+    interface SimAccount {
+      id: string;
+      account_type: "bank" | "cash";
+      current_balance: number;
+      is_active: boolean;
+      has_four_per_thousand: boolean;
+    }
+
+    interface SimTx {
+      id: string;
+      user_id: string;
+      account_id: string;
+      destination_account_id: string | null;
+      category_id: string | null;
+      description: string;
+      amount: number;
+      transaction_type: "transfer";
+      transaction_date: string;
+      is_installment: boolean;
+      installment_count: number;
+      is_paid: boolean;
+      four_per_thousand_amount: number | null;
+      is_four_per_thousand_applied: boolean;
+      notes: string | null;
+    }
+
+    function createLedgerMock(
+      initialAccounts: Record<string, SimAccount>,
+      initialTx: SimTx
+    ) {
+      const accounts: Record<string, SimAccount> = {};
+      for (const [k, v] of Object.entries(initialAccounts)) {
+        accounts[k] = { ...v };
+      }
+      let tx: SimTx | null = { ...initialTx };
+
+      const makeQuery = (table: string) => {
+        let filterId: string | null = null;
+        let op: "select" | "update" | "insert" | "delete" = "select";
+        let payload: Record<string, unknown> = {};
+
+        const q = {
+          select: () => q,
+          eq: (col: string, val: string) => {
+            if (col === "id") filterId = val;
+            if (op === "update" && table === "accounts" && col === "user_id" && filterId && accounts[filterId]) {
+              accounts[filterId] = { ...accounts[filterId], ...payload };
+              return Promise.resolve({ error: null });
+            }
+            if (op === "delete" && table === "transactions" && col === "user_id") {
+              tx = null;
+              return Promise.resolve({ error: null });
+            }
+            return q;
+          },
+          update: (p: Record<string, unknown>) => {
+            op = "update";
+            payload = p;
+            return q;
+          },
+          insert: (p: Record<string, unknown>) => {
+            op = "insert";
+            payload = p;
+            if (table === "transactions") {
+              tx = { ...(p as unknown as SimTx) };
+            }
+            return q;
+          },
+          delete: () => {
+            op = "delete";
+            return q;
+          },
+          single: () => {
+            if (table === "transactions") {
+              if (op === "update" && tx) {
+                tx = { ...tx, ...payload };
+              }
+              return Promise.resolve({ data: tx ? { ...tx } : null, error: null });
+            }
+            if (table === "accounts" && filterId && accounts[filterId]) {
+              return Promise.resolve({ data: { ...accounts[filterId] }, error: null });
+            }
+            if (table === "categories") {
+              return Promise.resolve({
+                data: { id: categoryId, name: "Transferencia", category_type: "expense" },
+                error: null,
+              });
+            }
+            return Promise.resolve({ data: null, error: { message: "Not found" } });
+          },
+        };
+        return q;
+      };
+
+      return { accounts, getTx: () => tx, makeQuery };
+    }
+
+    const runScenario = async (
+      patch: { account_id?: string; destination_account_id?: string; amount?: number },
+      baseInitial: Record<string, SimAccount>,
+      startTx: SimTx
+    ) => {
+      // Ruta A: updateTransaction
+      const ledgerEdit = createLedgerMock(baseInitial, startTx);
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+      mockFrom.mockImplementation((t: string) => ledgerEdit.makeQuery(t));
+      const editRes = await updateTransaction(startTx.id, patch);
+      expect(editRes.success).toBe(true);
+
+      // Ruta B: deleteTransaction + createTransaction desde cero
+      const ledgerFresh = createLedgerMock(baseInitial, startTx);
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+      mockFrom.mockImplementation((t: string) => ledgerFresh.makeQuery(t));
+      const delRes = await deleteTransaction(startTx.id);
+      expect(delRes.success).toBe(true);
+
+      mockGetUser.mockResolvedValueOnce({ data: { user: { id: validUserId } }, error: null });
+      mockFrom.mockImplementation((t: string) => ledgerFresh.makeQuery(t));
+      const createRes = await createTransaction({
+        account_id: patch.account_id ?? startTx.account_id,
+        destination_account_id: patch.destination_account_id ?? startTx.destination_account_id!,
+        category_id: startTx.category_id,
+        description: startTx.description,
+        amount: patch.amount ?? startTx.amount,
+        transaction_type: "transfer",
+        transaction_date: startTx.transaction_date,
+        is_installment: false,
+        installment_count: 1,
+        notes: null,
+      });
+      expect(createRes.success).toBe(true);
+
+      for (const accId of Object.keys(baseInitial)) {
+        expect(ledgerEdit.accounts[accId].current_balance).toBe(
+          ledgerFresh.accounts[accId].current_balance
+        );
+      }
+    };
+
+    const baseAccounts = (): Record<string, SimAccount> => ({
+      [bancolombiaId]: {
+        id: bancolombiaId,
+        account_type: "bank",
+        current_balance: 300000, // 500.000 inicial - 200.000 transferidos
+        is_active: true,
+        has_four_per_thousand: false,
+      },
+      [nuId]: {
+        id: nuId,
+        account_type: "bank",
+        current_balance: 500000, // con 4x1000
+        is_active: true,
+        has_four_per_thousand: true,
+      },
+      [nequiId]: {
+        id: nequiId,
+        account_type: "bank",
+        current_balance: 300000, // 100.000 inicial + 200.000 recibidos
+        is_active: true,
+        has_four_per_thousand: false,
+      },
+      [cashId]: {
+        id: cashId,
+        account_type: "cash",
+        current_balance: 50000,
+        is_active: true,
+        has_four_per_thousand: false,
+      },
+    });
+
+    const initialTransfer: SimTx = {
+      id: txId,
+      user_id: validUserId,
+      account_id: bancolombiaId,
+      destination_account_id: nequiId,
+      category_id: categoryId,
+      description: "Transferencia test",
+      amount: 200000,
+      transaction_type: "transfer",
+      transaction_date: "2026-10-15",
+      is_installment: false,
+      installment_count: 1,
+      is_paid: false,
+      four_per_thousand_amount: null,
+      is_four_per_thousand_applied: false,
+      notes: null,
+    };
+
+    it("editar destino (Bancolombia -> Nequi a Bancolombia -> Efectivo) coincide exactamente con borrar y crear", async () => {
+      await runScenario({ destination_account_id: cashId }, baseAccounts(), initialTransfer);
+    });
+
+    it("editar origen (Bancolombia -> Nequi a Nu 4x1000 -> Nequi) coincide exactamente con borrar y crear", async () => {
+      await runScenario({ account_id: nuId }, baseAccounts(), initialTransfer);
+    });
+
+    it("editar ambas cuentas + monto con decimales (Bancolombia -> Nequi a Nu 4x1000 -> Efectivo) coincide exactamente con borrar y crear", async () => {
+      await runScenario(
+        { account_id: nuId, destination_account_id: cashId, amount: 150000.5 },
+        baseAccounts(),
+        initialTransfer
+      );
     });
   });
 });

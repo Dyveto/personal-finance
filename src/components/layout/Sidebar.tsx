@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -10,6 +11,7 @@ import {
   ShieldCheck,
   LogOut,
   Tag,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { signOut } from "@/features/auth/actions/auth-actions";
@@ -59,6 +61,17 @@ interface SidebarProps {
 export function Sidebar({ className, onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHref(null);
+  }, [pathname]);
+
+  useEffect(() => {
+    for (const item of navItems) {
+      router.prefetch(item.href);
+    }
+  }, [router]);
 
   const handleSignOut = async () => {
     try {
@@ -98,26 +111,41 @@ export function Sidebar({ className, onNavigate }: SidebarProps) {
               ? currentPath === "/" || currentPath === "/dashboard"
               : currentPath.startsWith(item.href);
 
+          const isNavigatingTo = pendingHref === item.href && !isActive;
+
           return (
             <Link
               key={item.href}
               href={item.href}
-              onClick={onNavigate}
+              prefetch={true}
+              onClick={() => {
+                if (!isActive) {
+                  setPendingHref(item.href);
+                }
+                if (onNavigate) onNavigate();
+              }}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-300 ease-smooth",
-                isActive
+                "flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ease-smooth active:scale-[0.99]",
+                isActive || isNavigatingTo
                   ? "bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] border border-amber-500/30 dark:border-amber-400/30 font-semibold shadow-[0_0_12px_rgba(212,175,55,0.15)]"
                   : "text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-[#F8FAFC]"
               )}
             >
-              <Icon
-                className={cn(
-                  "w-5 h-5 transition-colors",
-                  isActive ? "text-amber-700 dark:text-[#D4AF37]" : "text-slate-400 dark:text-[#94A3B8]"
-                )}
-              />
-              <span>{item.name}</span>
+              <span className="flex items-center gap-3 min-w-0">
+                <Icon
+                  className={cn(
+                    "w-5 h-5 transition-colors flex-shrink-0",
+                    isActive || isNavigatingTo
+                      ? "text-amber-700 dark:text-[#D4AF37]"
+                      : "text-slate-400 dark:text-[#94A3B8]"
+                  )}
+                />
+                <span className="truncate">{item.name}</span>
+              </span>
+              {isNavigatingTo && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 dark:text-[#D4AF37] flex-shrink-0" />
+              )}
             </Link>
           );
         })}

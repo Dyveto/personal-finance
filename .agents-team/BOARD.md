@@ -2577,6 +2577,234 @@ Task: Ajustes de UX en `TransactionForm.tsx` / `CopCurrencyInput.tsx` y blindaje
    - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Optimización de Navegación, Recuperación Tras Suspensión Móvil y Skeletons)
+Task: Eliminación de sensación de delay y pantalla en negro tras inactividad en móvil en `develop` (sin tocar `main`):
+1. Navegación y Prefetch (`Sidebar.tsx`, `Header.tsx`):
+   - `Sidebar.tsx`: añadido `prefetch={true}` explícito en todos los enlaces `navItems`, `router.prefetch(item.href)` al montar y estado `pendingHref` (limpiado al cambiar `pathname`) para mostrar feedback táctil inmediato + indicador `Loader2` sin bloquear la transición.
+   - `Header.tsx`: título dinámico por ruta con `usePathname()` y mapa `ROUTE_TITLES` (`/`, `/accounts`, `/credit-cards`, `/transactions`, `/categories`).
+   - Verificado que las 5 rutas de `src/app/(dashboard)/**/page.tsx` ya paralelizan sus lecturas de servidor con `Promise.all`.
+2. Recuperación tras suspensión móvil (`DashboardShell.tsx`):
+   - Añadido manejo seguro de `visibilitychange` (umbral de inactividad `45_000 ms`) y `pageshow` (`event.persisted`), con enfriamiento (`15_000 ms`) y guardia `isRecoveringRef` para evitar bucles.
+   - Restaura `document.body.style.overflow = "unset"`, valida sesión con `createClient().auth.getUser()` (redirigiendo a `/login` si expiró) y ejecuta `router.refresh()` dentro de `useTransition` con barra superior sutil (`isPendingRefresh`).
+3. Skeletons de ruta (`RouteSkeleton.tsx` y `loading.tsx`):
+   - Creado `src/components/shared/RouteSkeleton.tsx` (modo día/noche, sin scroll horizontal) y archivos `loading.tsx` en `src/app/(dashboard)/loading.tsx`, `transactions/loading.tsx`, `accounts/loading.tsx`, `credit-cards/loading.tsx` y `categories/loading.tsx`.
+4. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 431 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa, 14/14 páginas estáticas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & SECURITY AGENTS (Permisos CSP, Forced Reflows y Cero Desborde Horizontal Móvil)
+Task: Correcciones de seguridad, rendimiento y layout móvil en `develop` (sin tocar `main`):
+1. `next.config.mjs` (`Permissions-Policy`): eliminado `browsing-topics=()` manteniendo `camera=(), microphone=(), geolocation=()` y el resto de cabeceras `SEC-004`.
+2. `InteractiveDotField.tsx`: eliminadas las lecturas síncronas `getBoundingClientRect()` en `pointerdown`/`pointermove` mediante caché (`cachedRectLeft`/`cachedRectTop`, `scheduleRectSync`), lectura agrupada antes de escritura en `resizeCanvas` bajo `requestAnimationFrame` y caché de tema `isDark`.
+3. Cero desborde horizontal en móvil (`TransactionsClientView.tsx`, `AccountsClientView.tsx`, `DashboardShell.tsx`):
+   - `TransactionsClientView.tsx`: barra de filtros de tipo (`Todos`, `Ingresos`, `Gastos`, `Transferencias`) envuelta en `w-full max-w-full overflow-x-auto pb-1` con `shrink-0 whitespace-nowrap` en cada botón; `min-w-0` y `max-w-full` en tarjetas, paneles y pestañas de `Totales por Categoría`.
+   - `AccountsClientView.tsx`: pestañas (`Todas`, `Bancos y Efectivo`, `Tarjetas de Crédito`) en contenedor `w-full max-w-full overflow-x-auto` con `shrink-0 whitespace-nowrap`; tarjetas KPI con `min-w-0` y cifras con `tabular-nums leading-tight break-words`.
+   - `DashboardShell.tsx`: `min-w-0` en `<main>` y su contenedor interno `max-w-7xl` para asegurar `scrollWidth <= clientWidth` en `390px`/`400px` sin recortar portales ni tablas internas.
+4. Verificación (salida `0`):
+   - `npx tsc --noEmit` -> PASS (0 errores).
+   - `npm run lint` -> PASS (0 errores).
+   - `npm run test:run` -> PASS (36 archivos, 431 pruebas).
+   - `npm run build` -> PASS (compilación de producción Next.js 14.2.35 exitosa, 14/14 páginas estáticas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Decimales Opcionales con Coma en `CopCurrencyInput` para Cuentas)
+Task: Soporte opcional de hasta 2 decimales con coma (`,`) en `CopCurrencyInput` y preservación exacta de centavos (`NUMERIC(12,2)` con `Decimal.js`) en `develop` (sin tocar `main`):
+1. `src/lib/finance/cop-input.ts`:
+   - Añadidas utilidades puras `sanitizeCopDecimalInput`, `formatCopThousandsDecimal` y `copDecimalStringToCanonical` usando `Decimal.js`.
+   - Extendidos `normalizeCopInitialValue` y `stepCopAmount` con `{ allowDecimals?: boolean }` (default `false`), preservando centavos `.90` / `.52` y pasos de `1.000` en la parte entera.
+2. `src/components/shared/CopCurrencyInput.tsx`:
+   - Añadida prop opcional `allowDecimals?: boolean` (default `false`).
+   - Con `allowDecimals={true}`: `inputMode="decimal"`, permite una sola coma `,` (máx. 2 decimales), mantiene puntos de miles en vivo, preserva cursor contando dígitos y coma, bloquea `.`, y mantiene `ArrowUp`/`ArrowDown` de `1.000` en `1.000` + `text-base md:text-xs`.
+3. `src/features/accounts/components/AccountForm.tsx` y `src/lib/validations/finance.ts`:
+   - Activado `allowDecimals={selectedType !== "credit_card"}` en **Saldo Disponible / Inicial** de cuentas estándar, validación Zod `^\d+(,\d{1,2})?$` y conversión exacta con `Decimal.js` + `copDecimalStringToCanonical`.
+   - Reforzado `NonNegativeMoneySchema` con `Decimal.js` (`ROUND_HALF_UP`, máx. 2 decimales).
+4. Pruebas y verificación (`tests/unit/cop-currency-input.test.ts`):
+   - Añadidas pruebas unitarias para sanitización con una coma, formato de miles con decimales, normalización preservando `.90`/`.52`, pasos de `1.000` con centavos y rechazo de `> 2` decimales.
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Blindaje de Atomicidad `update_transaction_atomic` para Transferencias)
+Task: Auditoría y endurecimiento de `update_transaction_atomic`, `recalculate_account_balance` y `trg_sync_account_balance_on_transaction` para `transfer` en `develop` (sin tocar `main`):
+1. Migración idempotente creada con paridad exacta en:
+   - `supabase/migrations/20260413000000_harden_transfer_update_atomic.sql`
+   - `database/migrations/20260413000000_harden_transfer_update_atomic.sql`
+2. Mejoras implementadas:
+   - `recalculate_account_balance`: redondeo explícito `NUMERIC(12,2)` (`ROUND(..., 2)`) en saldos iniciales, débitos salientes (`amount = base + gmf`), abonos entrantes (`GREATEST(0, ROUND(amount - gmf, 2))`) y tarjetas de crédito.
+   - `trg_sync_account_balance_on_transaction`: lista deduplicada y ordenada (`SELECT DISTINCT ... ORDER BY acc_id`) de cuentas afectadas (`OLD.account_id`, `OLD.destination_account_id`, `NEW.account_id`, `NEW.destination_account_id`) para evitar recálculos duplicados al intercambiar origen/destino.
+   - `update_transaction_atomic`: bloqueo `FOR UPDATE` en orden determinista (`ORDER BY id`) sobre **todas** las cuentas previas y nuevas (previene deadlocks en swaps concurrentes `A -> B` vs `B -> A`), validación estricta de `auth.uid()`, montos `NUMERIC(12,2)`, `gmf >= 0`, `gmf < amount` en transferencias, verificación explícita de consistencia del desglose previo (`old_amount = old_dest_credit + old_gmf`) y recálculo explícito deduplicado de las cuentas afectadas tras el `UPDATE` (defensa en profundidad sin doble conteo).
+   - Mantenida la firma exacta y tipos compatibles con `src/types/database.types.ts` (`recalculate_account_balance` y `update_transaction_atomic`), más `NOTIFY pgrst, 'reload schema';`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Validación de Saldo con Reversión Previa y Decimal.js en `updateTransaction`)
+Task: Auditoría y endurecimiento de `updateTransaction` en `src/features/transactions/actions/transaction-actions.ts` para transferencias en `develop` (sin tocar `main`):
+1. Cálculo de `4×1000` (`gmf`), `totalAmountDec` y `finalAmountNum` con `Decimal.js` (`ROUND_HALF_UP`, `NUMERIC(12,2)`) únicamente sobre la cuenta origen (`targetAccount.account_type === "bank" && targetAccount.has_four_per_thousand`).
+2. Validación estricta de saldo suficiente en `new_source` antes de invocar la RPC o el fallback:
+   - Revierte previamente el efecto anterior si `old_source === new_source` (incluyendo `old_gmf` en salidas).
+   - Revierte previamente el crédito neto recibido si `old_dest === new_source` (caso intercambio `A -> B` a `B -> A`).
+   - Rechaza con mensaje claro en español cuando el disponible efectivo `< new_amount + new_gmf`.
+3. Camino principal (`hasRpc`): cero escrituras manuales duplicadas de `current_balance`; delega 100% del recálculo a `update_transaction_atomic` + trigger. El fallback queda aislado exclusivamente para entornos sin RPC (pruebas unitarias con mocks de tablas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Blindaje de Atomicidad `update_transaction_atomic` para Transferencias)
+Task: Auditoría y endurecimiento de `update_transaction_atomic`, `recalculate_account_balance` y `trg_sync_account_balance_on_transaction` para `transfer` en `develop` (sin tocar `main`):
+1. Migración idempotente creada con paridad exacta en:
+   - `supabase/migrations/20260413000000_harden_transfer_update_atomic.sql`
+   - `database/migrations/20260413000000_harden_transfer_update_atomic.sql`
+2. Mejoras implementadas:
+   - `recalculate_account_balance`: redondeo explícito `NUMERIC(12,2)` (`ROUND(..., 2)`) en saldos iniciales, débitos salientes (`amount = base + gmf`), abonos entrantes (`GREATEST(0, ROUND(amount - gmf, 2))`) y tarjetas de crédito.
+   - `trg_sync_account_balance_on_transaction`: lista deduplicada y ordenada (`SELECT DISTINCT ... ORDER BY acc_id`) de cuentas afectadas (`OLD.account_id`, `OLD.destination_account_id`, `NEW.account_id`, `NEW.destination_account_id`) para evitar recálculos duplicados al intercambiar origen/destino.
+   - `update_transaction_atomic`: bloqueo `FOR UPDATE` en orden determinista (`ORDER BY id`) sobre **todas** las cuentas previas y nuevas (previene deadlocks en swaps concurrentes `A -> B` vs `B -> A`), validación estricta de `auth.uid()`, montos `NUMERIC(12,2)`, `gmf >= 0`, `gmf < amount` en transferencias, verificación explícita de consistencia del desglose previo (`old_amount = old_dest_credit + old_gmf`) y recálculo explícito deduplicado de las cuentas afectadas tras el `UPDATE` (defensa en profundidad sin doble conteo).
+   - Mantenida la firma exacta y tipos compatibles con `src/types/database.types.ts` (`recalculate_account_balance` y `update_transaction_atomic`), más `NOTIFY pgrst, 'reload schema';`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Validación de Saldo con Reversión Previa y Decimal.js en `updateTransaction`)
+Task: Auditoría y endurecimiento de `updateTransaction` en `src/features/transactions/actions/transaction-actions.ts` para transferencias en `develop` (sin tocar `main`):
+1. Cálculo de `4×1000` (`gmf`), `totalAmountDec` y `finalAmountNum` con `Decimal.js` (`ROUND_HALF_UP`, `NUMERIC(12,2)`) únicamente sobre la cuenta origen (`targetAccount.account_type === "bank" && targetAccount.has_four_per_thousand`).
+2. Validación estricta de saldo suficiente en `new_source` antes de invocar la RPC o el fallback:
+   - Revierte previamente el efecto anterior si `old_source === new_source` (incluyendo `old_gmf` en salidas).
+   - Revierte previamente el crédito neto recibido si `old_dest === new_source` (caso intercambio `A -> B` a `B -> A`).
+   - Rechaza con mensaje claro en español cuando el disponible efectivo `< new_amount + new_gmf`.
+3. Camino principal (`hasRpc`): cero escrituras manuales duplicadas de `current_balance`; delega 100% del recálculo a `update_transaction_atomic` + trigger. El fallback queda aislado exclusivamente para entornos sin RPC (pruebas unitarias con mocks de tablas).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Pruebas de Regresión para Edición de Transferencias)
+Task: Ampliación de `tests/unit/transfer-transactions.test.ts` (ahora `13` pruebas) y ejecución del gate completo en `develop` (sin tocar `main`):
+1. Nuevas pruebas unitarias añadidas:
+   - Cambio solo de `destination_account_id` (`Bancolombia → Nequi` a `Bancolombia → Efectivo` sin `4×1000`): origen conserva su débito exacto, `Nequi` se revierte y `Efectivo` recibe el monto.
+   - Cambio solo de `account_id` de `Nu` (con `4×1000`) a `Bancolombia` (exenta): `Nu` recupera `base + gmf`, `Bancolombia` debita solo `base` y `Nequi` mantiene su abono.
+   - Rechazo por saldo insuficiente en la nueva cuenta origen (`200.500` < `200.000 + 800` de `4×1000`) sin ejecutar `UPDATE` en BD.
+   - Sumadas a las pruebas existentes de cambio simultáneo de ambas cuentas + monto y cambio `Bancolombia → Nu` con `4×1000`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - SECURITY AGENT (Auditoría Ownership, RLS y Atomicidad en Edición de Transferencias)
+Task: Auditoría AppSec sobre `update_transaction_atomic` y `updateTransaction` en `develop` (sin tocar `main`):
+1. **Ownership / RLS / `auth.uid()` (PASS):**
+   - `0` referencias a `service_role`, `createAdminClient` o `SUPABASE_SERVICE_ROLE_KEY` en `src/features/transactions/`.
+   - `update_transaction_atomic` (`20260413000000_harden_transfer_update_atomic.sql`): `SECURITY DEFINER SET search_path = ''`, valida `auth.uid()`, bloquea `v_existing_tx` (`AND user_id = v_user_id FOR UPDATE`) y bloquea en orden determinista (`ORDER BY id FOR UPDATE`) todas las cuentas `old_source`, `old_dest`, `new_source` y `new_dest` filtrando `user_id = v_user_id`. Respaldado por la FK compuesta `transactions_destination_account_owner (user_id, destination_account_id)` en BD.
+   - `updateTransaction` (`transaction-actions.ts`): obtiene `user.id` vía `supabase.auth.getUser()` y aplica `.eq("user_id", user.id)` en `existingTx`, `targetAccount`, `targetDestAccount` (y en `oldAccount`/`oldDestAcc` en el fallback de pruebas).
+2. **Atomicidad y ausencia de estados parciales (PASS):**
+   - Todas las validaciones (propiedad, estado activo, `destination !== origin`, saldo suficiente considerando reversión previa) ocurren **antes** de cualquier `UPDATE` o llamada RPC.
+   - En PostgreSQL, cualquier excepción dentro de `update_transaction_atomic` revierte la transacción completa sin estados parciales ni deriva de centavos.
+3. **Observación residual (LOW — `[SEC-TRANSFER-01]`):**
+   - En `transaction-actions.ts` (línea ~1102 y fallback líneas ~1145–1261), `rpcError?.message` / `updateError?.message` se propagan literalmente al string de error. Recomendado mapear errores inesperados de Postgres/PostgREST a mensajes genéricos en español en un siguiente hardening, registrando el detalle técnico solo en logs de servidor.
+Veredicto de Seguridad: **APPROVED WITH MINOR OBSERVATION (`[SEC-TRANSFER-01]` LOW)**.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Modal de Edición de Cuenta/Tarjeta Acotado con Scroll Interno en Móvil)
+Task: Corrección del modal bloqueado (sin scroll ni cierre en móvil) al editar cuentas y tarjetas de crédito en `develop` (sin tocar `main`):
+1. `src/components/ui/dialog.tsx`:
+   - `DialogContent` acotado por defecto a `w-[calc(100vw-1.5rem)] max-w-lg max-h-[92dvh] rounded-2xl`, botón `X` accesible (`aria-label="Cerrar ventana"`, `z-20`, español) y cleanup defensivo al desmontar para limpiar `pointer-events: none` u `overflow: hidden` residuales en `body`/`html`.
+2. `AccountsClientView.tsx` y `CreditCardsClientView.tsx`:
+   - Los 3 modales con `<AccountForm />` (`Registrar Nueva Cuenta`, `Editar Cuenta o Tarjeta`, `Editar Tarjeta de Crédito`) ahora usan `max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0` con `DialogHeader` fijo visible (`shrink-0 px-5 pt-5 pb-3 pr-12 border-b`).
+3. `src/features/accounts/components/AccountForm.tsx`:
+   - `<form>` convertido a `flex flex-col flex-1 min-h-0 overflow-hidden` con cuerpo desplazable (`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 py-4 space-y-4`) y footer fijo (`shrink-0 ... border-t`) con `Cancelar` y `Guardar Cambios` / `Crear Cuenta` siempre accesibles.
+   - Añadido `text-base md:text-xs` (`>= 16px` en móvil) en los inputs restantes (`name`, `institution`, `closing_day`, `payment_due_day`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - SECURITY AGENT (Auditoría Ownership, RLS y Atomicidad en Edición de Transferencias)
+Task: Auditoría AppSec sobre `update_transaction_atomic` y `updateTransaction` en `develop` (sin tocar `main`):
+1. **Ownership / RLS / `auth.uid()` (PASS):**
+   - `0` referencias a `service_role`, `createAdminClient` o `SUPABASE_SERVICE_ROLE_KEY` en `src/features/transactions/`.
+   - `update_transaction_atomic` (`20260413000000_harden_transfer_update_atomic.sql`): `SECURITY DEFINER SET search_path = ''`, valida `auth.uid()`, bloquea `v_existing_tx` (`AND user_id = v_user_id FOR UPDATE`) y bloquea en orden determinista (`ORDER BY id FOR UPDATE`) todas las cuentas `old_source`, `old_dest`, `new_source` y `new_dest` filtrando `user_id = v_user_id`. Respaldado por la FK compuesta `transactions_destination_account_owner (user_id, destination_account_id)` en BD.
+   - `updateTransaction` (`transaction-actions.ts`): obtiene `user.id` vía `supabase.auth.getUser()` y aplica `.eq("user_id", user.id)` en `existingTx`, `targetAccount`, `targetDestAccount` (y en `oldAccount`/`oldDestAcc` en el fallback de pruebas).
+2. **Atomicidad y ausencia de estados parciales (PASS):**
+   - Todas las validaciones (propiedad, estado activo, `destination !== origin`, saldo suficiente considerando reversión previa) ocurren **antes** de cualquier `UPDATE` o llamada RPC.
+   - En PostgreSQL, cualquier excepción dentro de `update_transaction_atomic` revierte la transacción completa sin estados parciales ni deriva de centavos.
+3. **Observación residual (LOW — `[SEC-TRANSFER-01]`):**
+   - En `transaction-actions.ts` (línea ~1102 y fallback líneas ~1145–1261), `rpcError?.message` / `updateError?.message` se propagan literalmente al string de error. Recomendado mapear errores inesperados de Postgres/PostgREST a mensajes genéricos en español en un siguiente hardening, registrando el detalle técnico solo en logs de servidor.
+Veredicto de Seguridad: **APPROVED WITH MINOR OBSERVATION (`[SEC-TRANSFER-01]` LOW)**.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Modal de Edición de Cuenta/Tarjeta Acotado con Scroll Interno en Móvil)
+Task: Corrección del modal bloqueado (sin scroll ni cierre en móvil) al editar cuentas y tarjetas de crédito en `develop` (sin tocar `main`):
+1. `src/components/ui/dialog.tsx`:
+   - `DialogContent` acotado por defecto a `w-[calc(100vw-1.5rem)] max-w-lg max-h-[92dvh] rounded-2xl`, botón `X` accesible (`aria-label="Cerrar ventana"`, `z-20`, español) y cleanup defensivo al desmontar para limpiar `pointer-events: none` u `overflow: hidden` residuales en `body`/`html`.
+2. `AccountsClientView.tsx` y `CreditCardsClientView.tsx`:
+   - Los 3 modales con `<AccountForm />` (`Registrar Nueva Cuenta`, `Editar Cuenta o Tarjeta`, `Editar Tarjeta de Crédito`) ahora usan `max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0` con `DialogHeader` fijo visible (`shrink-0 px-5 pt-5 pb-3 pr-12 border-b`).
+3. `src/features/accounts/components/AccountForm.tsx`:
+   - `<form>` convertido a `flex flex-col flex-1 min-h-0 overflow-hidden` con cuerpo desplazable (`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 py-4 space-y-4`) y footer fijo (`shrink-0 ... border-t`) con `Cancelar` y `Guardar Cambios` / `Crear Cuenta` siempre accesibles.
+   - Añadido `text-base md:text-xs` (`>= 16px` en móvil) en los inputs restantes (`name`, `institution`, `closing_day`, `payment_due_day`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión Modal de Edición de Tarjeta y Cuentas en Móvil)
+Task: Verificación y pruebas de regresión del modal de edición de cuentas y tarjetas de crédito en `develop` (sin tocar `main`):
+1. `tests/unit/mobile-viewport-ux.test.ts` ampliado a `9` pruebas:
+   - Verifica `max-h-[92dvh]`, `w-[calc(100vw-1.5rem)]`, botón `X` accesible (`aria-label="Cerrar ventana"`) y limpieza defensiva de `pointer-events: none` / `overflow: hidden` en `body`/`html` dentro de `src/components/ui/dialog.tsx`.
+   - Verifica layout flex acotado (`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y` + footer `shrink-0`) y `text-base md:text-xs` en `AccountForm.tsx`.
+   - Verifica modales acotados y limpieza de estado (`setEditingAccount(null)` / `setEditingCard(null)`) en `AccountsClientView.tsx` y `CreditCardsClientView.tsx`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Coma Decimal `,` Habilitada en Cuentas y Transacciones)
+Task: Activación de `allowDecimals` en los campos monetarios de `AccountForm.tsx` y `TransactionForm.tsx` en `develop` (sin tocar `main`):
+1. `src/lib/finance/cop-input.ts` y `src/components/shared/CopCurrencyInput.tsx`: ya soportan `allowDecimals?: boolean`, coma decimal única (máx. 2 decimales), puntos de miles en vivo, preservación del cursor, `inputMode="decimal"`, `text-base md:text-xs` y `ArrowUp`/`ArrowDown` de `1.000` en `1.000` sobre la parte entera.
+2. `src/features/accounts/components/AccountForm.tsx`:
+   - `allowDecimals` activado en `initial_balance`, `credit_limit` y `management_fee`.
+   - Normalización inicial con `{ allowDecimals: true }`, validación Zod `^\d+(,\d{1,2})?$` y conversión exacta vía `copDecimalStringToCanonical` + `Decimal.js`.
+3. `src/features/transactions/components/TransactionForm.tsx`:
+   - `allowDecimals` activado en `amount`, normalización de `initialData.amount` / `prefillData.amount` con `{ allowDecimals: true }`, validación Zod `^\d+(,\d{1,2})?$` y conversión exacta vía `copDecimalStringToCanonical` + `Decimal.js` en previews y payloads de crear/editar/cuotas.
+   - Compatibilidad verificada con valores ya formateados como `171.224,17` y `1.792,90`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Conservación Decimal Exacta con `Decimal.js` en Validaciones y Acciones)
+Task: Auditoría y alineación decimal exacta (`NUMERIC(12,2)`, `COP`) en `src/lib/validations/finance.ts`, `src/lib/validations/account.ts`, `account-actions.ts`, `transaction-actions.ts` y `four-per-thousand.ts` en `develop` (sin tocar `main`):
+1. `src/lib/validations/finance.ts`: `PositiveMoneySchema` actualizado a `Decimal.js` (`ROUND_HALF_UP`, máx. 2 decimales), alineándose con `NonNegativeMoneySchema`. Preserva `171.224,17` -> `171224.17` y `1.792,90` -> `1792.9` sin truncar ni redondear a entero.
+2. `src/lib/validations/account.ts` y `account-actions.ts`: delegan directamente en `PositiveMoneySchema` y `NonNegativeMoneySchema` (sin truncamiento).
+3. `src/lib/finance/four-per-thousand.ts` y `transaction-actions.ts`: verificados usando `Decimal.js` (`FOUR_PER_THOUSAND_RATE = new Decimal(0.004)`, `ROUND_HALF_UP`, `.toFixed(2)`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión Decimales con Coma en Cuentas y Transacciones)
+Task: Ampliación de `tests/unit/cop-currency-input.test.ts` (`17` pruebas) y ejecución del ciclo completo en `develop` (sin tocar `main`):
+1. Nuevas pruebas añadidas:
+   - Valores formateados `171.224,17` y `1.792,90` en sanitización, formato, normalización, conversión canónica y `PositiveMoneySchema` (rechazando `> 2` decimales como `171.224,179` y `1792,901`).
+   - Verificación de `allowDecimals` y `copDecimalStringToCanonical` en `AccountForm.tsx` (3 campos monetarios) y `TransactionForm.tsx` (`amount`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Reemplazo Borrar-y-Crear en Edición Estructural de Transferencias)
+Task: Diagnóstico y corrección de edición estructural de transferencias en `src/features/transactions/actions/transaction-actions.ts` en `develop` (sin tocar `main`):
+1. **Diagnóstico exacto:**
+   - La migración local `20260413000000_harden_transfer_update_atomic.sql` sí es compatible con `trg_sync_account_balance_on_transaction` (ambos reconstruyen vía `recalculate_account_balance` sin deltas), pero en instancias remotas donde la RPC `update_transaction_atomic` aún no haya sido actualizada (o sea incompatible con los triggers), editar `account_id`, `destination_account_id`, `amount` o `transaction_type` de una `transfer` podía depender del estado remoto de la RPC.
+2. **Solución aplicada (`updateTransaction`):**
+   - Cuando `hasRpc && hasTransferStructuralChange` (cambio en `account_id`, `destination_account_id`, `amount` o `transaction_type` involucrando una `transfer`), se omite `update_transaction_atomic` y se ejecuta un reemplazo explícito tipo **borrar-y-crear** (`DELETE` + `INSERT` preservando el mismo `id` y `created_at`):
+     - Valida saldo suficiente (`new_amount + new_gmf`) en `new_source` **antes** de mutar (revirtiendo previamente `old_source` y, si aplica swap `A -> B` a `B -> A`, `old_dest`).
+     - Respalda categorías pivote (`transaction_categories`) antes del `DELETE` (para evitar pérdida por `ON DELETE CASCADE`) y las re-sincroniza tras el `INSERT`.
+     - `DELETE` dispara `AFTER DELETE` (recalcula `old_source` devolviendo `old_amount = base + old_gmf` y `old_dest` restando `old_principal`).
+     - `INSERT` dispara `AFTER INSERT` (recalcula `new_source` debitando `new_amount + new_gmf` y `new_dest` acreditando `new_base`).
+     - Incluye red de seguridad de rollback que restaura la fila original y sus categorías si falla el `INSERT`.
+   - `update_transaction_atomic` queda únicamente para ediciones no estructurales (descripción, fecha, notas, categoría).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Auditoría Final Triggers vs. RPC en Transferencias)
+Task: Verificación de triggers en `public.transactions`, `recalculate_account_balance` y `update_transaction_atomic` en `develop` (sin tocar `main`):
+1. Triggers existentes sobre `public.transactions`: `transactions_updated_at`, `trg_transactions_sync_primary_category` y `trg_transactions_sync_balance` (ningún trigger adicional de saldo).
+2. Confirmado **cero doble descuento o acreditación** al actualizar `account_id` o `destination_account_id` en una fila `transfer`: tanto `trg_sync_account_balance_on_transaction` como `update_transaction_atomic` reconstruyen saldos vía `recalculate_account_balance` (`initial_balance` + historial completo en `NUMERIC(12,2)`, deduplicando y ordenando IDs).
+3. Migración idempotente `20260413000000_harden_transfer_update_atomic.sql` verificada con paridad SHA256 (`C8733B086BC93D31A03C0D69FA2671A0DE69D4A4AEF62C53BC3B353A331E9CC6`) entre `supabase/migrations/` y `database/migrations/`, incluyendo `NOTIFY pgrst, 'reload schema';`. No se requirió migración adicional.
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Equivalencia Exacta Editar vs. Borrar-y-Crear en Transferencias)
+Task: Pruebas de equivalencia exacta de saldos en `tests/unit/transfer-transactions.test.ts` (ahora `16` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Comparado `updateTransaction` contra `deleteTransaction` + `createTransaction` desde cero en las 4 cuentas simultáneamente para:
+   - Cambio solo de destino: `Bancolombia → Nequi` a `Bancolombia → Efectivo`.
+   - Cambio solo de origen: `Bancolombia → Nequi` a `Nu (4×1000) → Nequi`.
+   - Cambio de ambas cuentas + monto con decimales: `Bancolombia → Nequi` a `Nu (4×1000) → Efectivo` (`150.000,50`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Auditoría Final Triggers vs. RPC en Transferencias)
+Task: Verificación de triggers en `public.transactions`, `recalculate_account_balance` y `update_transaction_atomic` en `develop` (sin tocar `main`):
+1. Triggers existentes sobre `public.transactions`: `transactions_updated_at`, `trg_transactions_sync_primary_category` y `trg_transactions_sync_balance` (ningún trigger adicional de saldo).
+2. Confirmado **cero doble descuento o acreditación** al actualizar `account_id` o `destination_account_id` en una fila `transfer`: tanto `trg_sync_account_balance_on_transaction` como `update_transaction_atomic` reconstruyen saldos vía `recalculate_account_balance` (`initial_balance` + historial completo en `NUMERIC(12,2)`, deduplicando y ordenando IDs).
+3. Migración idempotente `20260413000000_harden_transfer_update_atomic.sql` verificada con paridad SHA256 (`C8733B086BC93D31A03C0D69FA2671A0DE69D4A4AEF62C53BC3B353A331E9CC6`) entre `supabase/migrations/` y `database/migrations/`, incluyendo `NOTIFY pgrst, 'reload schema';`. No se requirió migración adicional.
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Equivalencia Exacta Editar vs. Borrar-y-Crear en Transferencias)
+Task: Pruebas de equivalencia exacta de saldos en `tests/unit/transfer-transactions.test.ts` (ahora `16` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Comparado `updateTransaction` contra `deleteTransaction` + `createTransaction` desde cero en las 4 cuentas simultáneamente para:
+   - Cambio solo de destino: `Bancolombia → Nequi` a `Bancolombia → Efectivo`.
+   - Cambio solo de origen: `Bancolombia → Nequi` a `Nu (4×1000) → Nequi`.
+   - Cambio de ambas cuentas + monto con decimales: `Bancolombia → Nequi` a `Nu (4×1000) → Efectivo` (`150.000,50`).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)

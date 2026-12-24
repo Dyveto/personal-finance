@@ -1,4 +1,5 @@
 import { z } from "zod";
+import Decimal from "decimal.js";
 import { parseCivilDate } from "@/lib/finance/calendar";
 
 /**
@@ -61,7 +62,7 @@ export const PositiveMoneySchema = z
         });
         return z.NEVER;
       }
-      return parseFloat(val.toFixed(2));
+      return new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
     }
 
     let clean = val.replace(/[$ ]/g, "");
@@ -83,8 +84,8 @@ export const PositiveMoneySchema = z
       return z.NEVER;
     }
 
-    const num = parseFloat(clean);
-    if (!Number.isFinite(num) || num <= 0) {
+    const dec = new Decimal(clean);
+    if (!dec.isFinite() || dec.lte(0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Amount must be greater than zero",
@@ -92,7 +93,7 @@ export const PositiveMoneySchema = z
       return z.NEVER;
     }
 
-    return num;
+    return dec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   });
 
 /**
@@ -112,7 +113,7 @@ export const NonNegativeMoneySchema = z
         });
         return z.NEVER;
       }
-      return parseFloat(val.toFixed(2));
+      return new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
     }
 
     let clean = val.replace(/[$ ]/g, "");
@@ -134,8 +135,8 @@ export const NonNegativeMoneySchema = z
       return z.NEVER;
     }
 
-    const num = parseFloat(clean);
-    if (!Number.isFinite(num) || num < 0) {
+    const dec = new Decimal(clean);
+    if (!dec.isFinite() || dec.lt(0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Initial balance cannot be negative",
@@ -143,7 +144,7 @@ export const NonNegativeMoneySchema = z
       return z.NEVER;
     }
 
-    return num;
+    return dec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   })
   .default(0);
 

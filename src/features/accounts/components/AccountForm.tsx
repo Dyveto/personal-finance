@@ -6,8 +6,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import Decimal from "decimal.js";
 import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
-import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
+import {
+  copDecimalStringToCanonical,
+  normalizeCopInitialValue,
+} from "@/lib/finance/cop-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -41,7 +45,7 @@ const AccountFormValidationSchema = z
       .string()
       .trim()
       .min(1, "Ingresa un saldo inicial (ej. 0)")
-      .regex(/^\d+$/, "Ingresa un monto entero en COP sin centavos (ej. 150000 o 0)"),
+      .regex(/^\d+(,\d{1,2})?$/, "Ingresa un monto válido en COP (hasta 2 decimales con coma, ej. 150000 o 150000,52)"),
     has_four_per_thousand: z.boolean(),
     credit_limit: z.string().optional().or(z.literal("")),
     closing_day: z.string().optional().or(z.literal("")),
@@ -60,12 +64,18 @@ const AccountFormValidationSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.account_type === "credit_card") {
-      // Validar cupo de crédito
-      if (!data.credit_limit || !/^\d+$/.test(data.credit_limit) || parseInt(data.credit_limit, 10) <= 0) {
+      // Validar cupo de crédito (permite hasta 2 decimales con coma)
+      const creditCanonical = copDecimalStringToCanonical(data.credit_limit || "");
+      const creditVal = creditCanonical ? new Decimal(creditCanonical) : new Decimal(0);
+      if (
+        !data.credit_limit ||
+        !/^\d+(,\d{1,2})?$/.test(data.credit_limit) ||
+        creditVal.lte(0)
+      ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["credit_limit"],
-          message: "El cupo de crédito debe ser un monto entero en COP mayor a 0",
+          message: "El cupo de crédito debe ser un monto válido en COP mayor a 0 (hasta 2 decimales con coma)",
         });
       }
 
@@ -89,16 +99,17 @@ const AccountFormValidationSchema = z
         });
       }
 
-      // Validar cuota de manejo si se ingresa
-      if (
-        data.management_fee &&
-        (!/^\d+$/.test(data.management_fee) || parseInt(data.management_fee, 10) < 0)
-      ) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["management_fee"],
-          message: "La cuota de manejo debe ser un monto entero en COP mayor o igual a 0",
-        });
+      // Validar cuota de manejo si se ingresa (permite hasta 2 decimales con coma)
+      if (data.management_fee) {
+        const feeCanonical = copDecimalStringToCanonical(data.management_fee);
+        const feeVal = feeCanonical ? new Decimal(feeCanonical) : new Decimal(-1);
+        if (!/^\d+(,\d{1,2})?$/.test(data.management_fee) || feeVal.lt(0)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["management_fee"],
+            message: "La cuota de manejo debe ser un monto válido en COP mayor o igual a 0 (hasta 2 decimales con coma)",
+          });
+        }
       }
     }
   });
@@ -128,13 +139,17 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
       name: account?.name || "",
       account_type: account?.account_type || "bank",
       institution: account?.institution || "",
-      initial_balance: account ? normalizeCopInitialValue(account.current_balance ?? "0") || "0" : "0",
-      credit_limit: account?.credit_limit ? normalizeCopInitialValue(account.credit_limit) : "",
+      initial_balance: account
+        ? normalizeCopInitialValue(account.current_balance ?? "0", { allowDecimals: true }) || "0"
+        : "0",
+      credit_limit: account?.credit_limit
+        ? normalizeCopInitialValue(account.credit_limit, { allowDecimals: true })
+        : "",
       closing_day: account?.closing_day ? String(account.closing_day) : "15",
       payment_due_day: account?.payment_due_day ? String(account.payment_due_day) : "5",
       management_fee:
         account?.management_fee !== null && account?.management_fee !== undefined
-          ? normalizeCopInitialValue(account.management_fee) || "0"
+          ? normalizeCopInitialValue(account.management_fee, { allowDecimals: true }) || "0"
           : "0",
       management_fee_type: account?.management_fee_type || "exempt",
       interest_mode: account?.interest_mode || "none",
@@ -153,13 +168,16 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
         name: account.name,
         account_type: account.account_type,
         institution: account.institution || "",
-        initial_balance: normalizeCopInitialValue(account.current_balance ?? "0") || "0",
-        credit_limit: account.credit_limit ? normalizeCopInitialValue(account.credit_limit) : "",
+        initial_balance:
+          normalizeCopInitialValue(account.current_balance ?? "0", { allowDecimals: true }) || "0",
+        credit_limit: account.credit_limit
+          ? normalizeCopInitialValue(account.credit_limit, { allowDecimals: true })
+          : "",
         closing_day: account.closing_day ? String(account.closing_day) : "15",
         payment_due_day: account.payment_due_day ? String(account.payment_due_day) : "5",
         management_fee:
           account.management_fee !== null && account.management_fee !== undefined
-            ? normalizeCopInitialValue(account.management_fee) || "0"
+            ? normalizeCopInitialValue(account.management_fee, { allowDecimals: true }) || "0"
             : "0",
         management_fee_type: account.management_fee_type || "exempt",
         interest_mode: account.interest_mode || "none",
@@ -179,6 +197,13 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
     try {
       setServerError(null);
 
+      const canonicalBalance = copDecimalStringToCanonical(values.initial_balance || "0") || "0.00";
+      const numericBalance = new Decimal(canonicalBalance).toDecimalPlaces(2).toNumber();
+      const canonicalCreditLimit = copDecimalStringToCanonical(values.credit_limit || "0") || "0.00";
+      const numericCreditLimit = new Decimal(canonicalCreditLimit).toDecimalPlaces(2).toNumber();
+      const canonicalManagementFee = copDecimalStringToCanonical(values.management_fee || "0") || "0.00";
+      const numericManagementFee = new Decimal(canonicalManagementFee).toDecimalPlaces(2).toNumber();
+
       if (isEditing && account) {
         // Modo Edición: consume updateAccount
         const payload =
@@ -188,11 +213,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 account_type: "credit_card" as const,
                 institution: values.institution || null,
                 currency: "COP",
-                current_balance: parseFloat(values.initial_balance || "0"),
-                credit_limit: parseFloat(values.credit_limit || "0"),
+                current_balance: numericBalance,
+                credit_limit: numericCreditLimit,
                 closing_day: parseInt(values.closing_day || "15", 10),
                 payment_due_day: parseInt(values.payment_due_day || "5", 10),
-                management_fee: parseFloat(values.management_fee || "0"),
+                management_fee: numericManagementFee,
                 management_fee_type: (values.management_fee_type as ManagementFeeType) || "exempt",
                 interest_mode: (values.interest_mode as CreditCardInterestMode) || "none",
                 declared_interest_rate:
@@ -206,7 +231,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 account_type: values.account_type,
                 institution: values.institution || null,
                 currency: "COP",
-                current_balance: parseFloat(values.initial_balance || "0"),
+                current_balance: numericBalance,
                 credit_limit: null,
                 closing_day: null,
                 payment_due_day: null,
@@ -248,11 +273,11 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 account_type: "credit_card" as const,
                 institution: values.institution || null,
                 currency: "COP",
-                initial_balance: parseFloat(values.initial_balance || "0"),
-                credit_limit: parseFloat(values.credit_limit || "0"),
+                initial_balance: numericBalance,
+                credit_limit: numericCreditLimit,
                 closing_day: parseInt(values.closing_day || "15", 10),
                 payment_due_day: parseInt(values.payment_due_day || "5", 10),
-                management_fee: parseFloat(values.management_fee || "0"),
+                management_fee: numericManagementFee,
                 management_fee_type: (values.management_fee_type as ManagementFeeType) || "exempt",
                 interest_mode: (values.interest_mode as CreditCardInterestMode) || "none",
                 declared_interest_rate:
@@ -266,7 +291,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 account_type: values.account_type,
                 institution: values.institution || null,
                 currency: "COP",
-                initial_balance: parseFloat(values.initial_balance || "0"),
+                initial_balance: numericBalance,
                 credit_limit: null,
                 closing_day: null,
                 payment_due_day: null,
@@ -316,7 +341,8 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-5 py-4 space-y-4">
       {serverError && (
         <div className="p-3.5 rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/40 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -353,6 +379,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
         <Input
           id="name"
           placeholder="Ej. Bancolombia Principal, Billetera, Visa Oro"
+          className="text-base md:text-xs"
           {...register("name")}
         />
         {errors.name && <p className="text-xs text-rose-500">{errors.name.message}</p>}
@@ -366,6 +393,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
         <Input
           id="institution"
           placeholder="Ej. Bancolombia, Nu, Davivienda, Colpatria"
+          className="text-base md:text-xs"
           {...register("institution")}
         />
         {errors.institution && (
@@ -391,6 +419,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
           onValueChange={(val) => setValue("initial_balance", val || "0", { shouldValidate: true })}
           min={0}
           placeholder="0"
+          allowDecimals
           disabled={isEditing && selectedType === "credit_card"}
         />
         {isEditing && selectedType === "credit_card" ? (
@@ -444,6 +473,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
               onValueChange={(val) => setValue("credit_limit", val, { shouldValidate: true })}
               min={0}
               placeholder="5.000.000"
+              allowDecimals
             />
             {errors.credit_limit && (
               <p className="text-xs text-[#F43F5E]">{errors.credit_limit.message}</p>
@@ -460,6 +490,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 min="1"
                 max="31"
                 placeholder="15"
+                className="text-base md:text-xs"
                 {...register("closing_day")}
               />
               {errors.closing_day && (
@@ -475,6 +506,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 min="1"
                 max="31"
                 placeholder="5"
+                className="text-base md:text-xs"
                 {...register("payment_due_day")}
               />
               {errors.payment_due_day && (
@@ -494,6 +526,7 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
                 onValueChange={(val) => setValue("management_fee", val || "0", { shouldValidate: true })}
                 min={0}
                 placeholder="12.000"
+                allowDecimals
               />
               {errors.management_fee && (
                 <p className="text-xs text-[#F43F5E]">{errors.management_fee.message}</p>
@@ -577,8 +610,10 @@ export function AccountForm({ account, onSuccess, onCancel }: AccountFormProps) 
         </div>
       )}
 
-      {/* Botones de Acción */}
-      <div className="flex items-center justify-end gap-2.5 pt-4">
+      </div>
+
+      {/* Footer fijo con botones de acción */}
+      <div className="shrink-0 flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#131B2E]">
         {onCancel && (
           <Button
             type="button"

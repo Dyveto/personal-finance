@@ -151,8 +151,8 @@ export function AccountsClientView({
               <span>Nueva Cuenta</span>
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-md bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-            <DialogHeader>
+          <DialogContent className="max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0 bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+            <DialogHeader className="shrink-0 px-5 pt-5 pb-3 pr-12 border-b border-slate-200 dark:border-white/[0.08] text-left">
               <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Registrar Nueva Cuenta</DialogTitle>
               <DialogDescription className="text-xs text-slate-600 dark:text-[#94A3B8]">
                 Crea una cuenta bancaria, efectivo o tarjeta de crédito con reglas de corte y pago.
@@ -172,8 +172,8 @@ export function AccountsClientView({
             if (!open) setEditingAccount(null);
           }}
         >
-          <DialogContent className="sm:max-w-md bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-            <DialogHeader>
+          <DialogContent className="max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0 bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+            <DialogHeader className="shrink-0 px-5 pt-5 pb-3 pr-12 border-b border-slate-200 dark:border-white/[0.08] text-left">
               <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Cuenta o Tarjeta</DialogTitle>
               <DialogDescription className="text-xs text-slate-600 dark:text-[#94A3B8]">
                 Modifica los detalles, saldo o configuración de corte y pago de tu cuenta.
@@ -225,54 +225,54 @@ export function AccountsClientView({
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="surface-card p-5 rounded-2xl">
-          <div className="flex items-center justify-between">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 min-w-0">
+        <div className="surface-card p-5 rounded-2xl min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-xs font-semibold uppercase text-slate-600 dark:text-[#94A3B8]">Total Disponible</span>
-            <div className="w-8 h-8 rounded-lg bg-[#10B981]/15 border border-[#10B981]/25 flex items-center justify-center text-[#10B981]">
+            <div className="w-8 h-8 rounded-lg bg-[#10B981]/15 border border-[#10B981]/25 flex items-center justify-center text-[#10B981] shrink-0">
               <Wallet className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl md:text-2xl font-heading font-extrabold text-[#10B981] mt-3">
+          <div className="text-xl md:text-2xl font-heading font-extrabold text-[#10B981] mt-3 tabular-nums leading-tight break-words">
             {formatMoneyCOP(totalAvailable)}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">Bancos + Efectivo</p>
         </div>
 
-        <div className="surface-card p-5 rounded-2xl">
-          <div className="flex items-center justify-between">
+        <div className="surface-card p-5 rounded-2xl min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-xs font-semibold uppercase text-slate-600 dark:text-[#94A3B8]">Deuda en Tarjetas</span>
-            <div className="w-8 h-8 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/25 flex items-center justify-center text-[#F43F5E]">
+            <div className="w-8 h-8 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/25 flex items-center justify-center text-[#F43F5E] shrink-0">
               <CreditCard className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl md:text-2xl font-heading font-extrabold text-[#F43F5E] mt-3">
+          <div className="text-xl md:text-2xl font-heading font-extrabold text-[#F43F5E] mt-3 tabular-nums leading-tight break-words">
             {formatMoneyCOP(totalDebt)}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">Saldo pendiente por pagar</p>
         </div>
 
-        <div className="surface-card p-5 rounded-2xl">
-          <div className="flex items-center justify-between">
+        <div className="surface-card p-5 rounded-2xl min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-xs font-semibold uppercase text-slate-600 dark:text-[#94A3B8]">Cupo Total Aprobado</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-[#D4AF37]">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-[#D4AF37] shrink-0">
               <CardIcon className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl md:text-2xl font-heading font-extrabold text-slate-900 dark:text-[#F8FAFC] mt-3">
+          <div className="text-xl md:text-2xl font-heading font-extrabold text-slate-900 dark:text-[#F8FAFC] mt-3 tabular-nums leading-tight break-words">
             {formatMoneyCOP(totalCreditLimit)}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">Límite consolidado</p>
         </div>
 
-        <div className="surface-card p-5 rounded-2xl">
-          <div className="flex items-center justify-between">
+        <div className="surface-card p-5 rounded-2xl min-w-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-xs font-semibold uppercase text-slate-600 dark:text-[#94A3B8]">Cupo Disponible</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-[#D4AF37]">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-[#D4AF37] shrink-0">
               <Building2 className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-xl md:text-2xl font-heading font-extrabold text-amber-600 dark:text-[#D4AF37] mt-3">
+          <div className="text-xl md:text-2xl font-heading font-extrabold text-amber-600 dark:text-[#D4AF37] mt-3 tabular-nums leading-tight break-words">
             {formatMoneyCOP(availableCredit)}
           </div>
           <p className="text-[11px] text-slate-600 dark:text-[#94A3B8] mt-0.5">Cupo libre para usar</p>
@@ -280,32 +280,34 @@ export function AccountsClientView({
       </div>
 
       {/* Tabs Filter */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-white/[0.08] pb-3">
-        <Button
-          variant={activeTab === "all" ? "default" : "ghost"}
-          size="sm"
-          onClick={() => setActiveTab("all")}
-          className={activeTab === "all" ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
-        >
-          Todas ({accounts.length})
-        </Button>
-        <Button
-          variant={activeTab === "standard" ? "default" : "ghost"}
-          size="sm"
-          onClick={() => setActiveTab("standard")}
-          className={activeTab === "standard" ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
-        >
-          Bancos y Efectivo (
-          {accounts.filter((a) => a.account_type === "cash" || a.account_type === "bank").length})
-        </Button>
-        <Button
-          variant={activeTab === "credit" ? "default" : "ghost"}
-          size="sm"
-          onClick={() => setActiveTab("credit")}
-          className={activeTab === "credit" ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
-        >
-          Tarjetas de Crédito ({accounts.filter((a) => a.account_type === "credit_card").length})
-        </Button>
+      <div className="w-full max-w-full overflow-x-auto border-b border-slate-200 dark:border-white/[0.08] pb-3">
+        <div className="flex items-center gap-2 w-max min-w-full">
+          <Button
+            variant={activeTab === "all" ? "default" : "ghost"}
+            size="sm"
+            onClick={() => setActiveTab("all")}
+            className={activeTab === "all" ? "shrink-0 whitespace-nowrap bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "shrink-0 whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
+          >
+            Todas ({accounts.length})
+          </Button>
+          <Button
+            variant={activeTab === "standard" ? "default" : "ghost"}
+            size="sm"
+            onClick={() => setActiveTab("standard")}
+            className={activeTab === "standard" ? "shrink-0 whitespace-nowrap bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "shrink-0 whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
+          >
+            Bancos y Efectivo (
+            {accounts.filter((a) => a.account_type === "cash" || a.account_type === "bank").length})
+          </Button>
+          <Button
+            variant={activeTab === "credit" ? "default" : "ghost"}
+            size="sm"
+            onClick={() => setActiveTab("credit")}
+            className={activeTab === "credit" ? "shrink-0 whitespace-nowrap bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl shadow-[0_0_12px_rgba(217,119,6,0.25)]" : "shrink-0 whitespace-nowrap text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl"}
+          >
+            Tarjetas de Crédito ({accounts.filter((a) => a.account_type === "credit_card").length})
+          </Button>
+        </div>
       </div>
 
       {/* Grid de Cuentas */}

@@ -168,6 +168,12 @@ export function InteractiveDotField({
 
     let width = 0;
     let height = 0;
+    let cachedRectLeft = 0;
+    let cachedRectTop = 0;
+    let rectDirty = true;
+    let rectRafId: number | null = null;
+    let resizeRafId: number | null = null;
+    let isDark = document.documentElement.classList.contains("dark");
     let strokes: MicroStroke[] = [];
     let isTouchOrMobile = false;
 
@@ -234,13 +240,53 @@ export function InteractiveDotField({
       }
     };
 
-    // 3. Ajuste de dimensiones con DPI acotado
-    const resizeCanvas = () => {
+    // 3. Ajuste de dimensiones con DPI acotado (lecturas agrupadas antes de escrituras)
+    const syncRect = () => {
+      const rect = canvas.getBoundingClientRect();
+      cachedRectLeft = rect.left;
+      cachedRectTop = rect.top;
+      rectDirty = false;
+    };
+
+    const scheduleRectSync = () => {
+      rectDirty = true;
+      if (rectRafId !== null) return;
+      rectRafId = requestAnimationFrame(() => {
+        rectRafId = null;
+        if (rectDirty) {
+          syncRect();
+        }
+      });
+    };
+
+    const resizeCanvas = (observedWidth?: number, observedHeight?: number) => {
+      // Fase de lectura DOM (antes de cualquier escritura)
       const parent = canvas.parentElement;
-      width = parent ? parent.clientWidth : window.innerWidth;
-      height = parent ? parent.clientHeight : window.innerHeight;
+      const nextWidth =
+        typeof observedWidth === "number"
+          ? Math.round(observedWidth)
+          : parent
+            ? parent.clientWidth
+            : window.innerWidth;
+      const nextHeight =
+        typeof observedHeight === "number"
+          ? Math.round(observedHeight)
+          : parent
+            ? parent.clientHeight
+            : window.innerHeight;
+
+      syncRect();
+
+      if (nextWidth === width && nextHeight === height && canvas.width > 0) {
+        return;
+      }
+
+      width = nextWidth;
+      height = nextHeight;
 
       const dpr = calculateDpr(window.devicePixelRatio || 1);
+
+      // Fase de escritura DOM / Canvas
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -263,8 +309,6 @@ export function InteractiveDotField({
     const renderStatic = () => {
       ctx.clearRect(0, 0, width, height);
       if (strokes.length === 0) return;
-
-      const isDark = document.documentElement.classList.contains("dark");
 
       for (let i = 0; i < strokes.length; i++) {
         const s = strokes[i];
@@ -293,7 +337,6 @@ export function InteractiveDotField({
       if (!isLoopRunning) return;
 
       ctx.clearRect(0, 0, width, height);
-      const isDark = document.documentElement.classList.contains("dark");
       const radiusSq = interactionRadius * interactionRadius;
 
       for (let i = 0; i < strokes.length; i++) {
@@ -410,20 +453,24 @@ export function InteractiveDotField({
       }
     };
 
-    // 6. Manejo pasivo de interacción de puntero (mouse y táctil)
+    // 6. Manejo pasivo de interacción de puntero (mouse y táctil) sin lecturas de layout por evento
     const handlePointerDown = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      pointer.x = e.clientX - rect.left;
-      pointer.y = e.clientY - rect.top;
+      if (rectDirty) {
+        scheduleRectSync();
+      }
+      pointer.x = e.clientX - cachedRectLeft;
+      pointer.y = e.clientY - cachedRectTop;
       pointer.active = true;
       pointer.isTouch = e.pointerType === "touch";
       wakeLoop();
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      const rect = canvas.getBoundingClientRect();
-      const clientX = e.clientX - rect.left;
-      const clientY = e.clientY - rect.top;
+      if (rectDirty) {
+        scheduleRectSync();
+      }
+      const clientX = e.clientX - cachedRectLeft;
+      const clientY = e.clientY - cachedRectTop;
 
       if (e.pointerType === "touch") {
         if (pointer.active) {
@@ -467,6 +514,7 @@ export function InteractiveDotField({
 
     // 8. Reaccionar a cambios de tema Día/Noche
     const themeObserver = new MutationObserver(() => {
+      isDark = document.documentElement.classList.contains("dark");
       if (prefersReducedMotion) {
         renderStatic();
       } else {
@@ -478,15 +526,30 @@ export function InteractiveDotField({
       attributeFilter: ["class"],
     });
 
-    // 9. ResizeObserver
+    // 9. ResizeObserver agrupado en requestAnimationFrame para evitar forced reflows
     let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
-      resizeObserver = new ResizeObserver(() => {
+    const handleWindowResize = () => {
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = null;
         resizeCanvas();
+      });
+    };
+
+    if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const nextW = entry?.contentRect.width;
+        const nextH = entry?.contentRect.height;
+        if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = null;
+          resizeCanvas(nextW, nextH);
+        });
       });
       resizeObserver.observe(canvas.parentElement);
     } else {
-      window.addEventListener("resize", resizeCanvas, { passive: true });
+      window.addEventListener("resize", handleWindowResize, { passive: true });
     }
 
     // Todos los listeners registrados con { passive: true } para proteger el scroll a 60/120 fps
@@ -494,6 +557,7 @@ export function InteractiveDotField({
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("pointerup", handlePointerUp, { passive: true });
     window.addEventListener("pointercancel", handlePointerUp, { passive: true });
+    window.addEventListener("scroll", scheduleRectSync, { passive: true });
     document.addEventListener("mouseleave", handlePointerUp, { passive: true });
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
@@ -501,18 +565,21 @@ export function InteractiveDotField({
 
     return () => {
       stopLoop();
+      if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+      if (rectRafId !== null) cancelAnimationFrame(rectRafId);
       motionQuery.removeEventListener("change", handleMotionChange);
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
       window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("scroll", scheduleRectSync);
       document.removeEventListener("mouseleave", handlePointerUp);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       themeObserver.disconnect();
       if (resizeObserver) {
         resizeObserver.disconnect();
       } else {
-        window.removeEventListener("resize", resizeCanvas);
+        window.removeEventListener("resize", handleWindowResize);
       }
     };
   }, [density]);

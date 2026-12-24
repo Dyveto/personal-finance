@@ -1,18 +1,88 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { InteractiveDotField } from "@/components/layout/InteractiveDotField";
+import { createClient } from "@/lib/supabase/client";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+
+const RESUME_IDLE_THRESHOLD_MS = 45_000;
+const RESUME_COOLDOWN_MS = 15_000;
 
 export function DashboardShell({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isPendingRefresh, startRefreshTransition] = useTransition();
+  const hiddenAtRef = useRef<number | null>(null);
+  const lastRecoveryAtRef = useRef<number>(0);
+  const isRecoveringRef = useRef<boolean>(false);
+
+  // Recuperación limpia tras suspensión en segundo plano o bfcache en móviles
+  useEffect(() => {
+    const recoverOnResume = async (forceRefresh = false) => {
+      const now = Date.now();
+      if (isRecoveringRef.current) return;
+      if (now - lastRecoveryAtRef.current < RESUME_COOLDOWN_MS) return;
+
+      const idleDuration = hiddenAtRef.current ? now - hiddenAtRef.current : 0;
+      if (!forceRefresh && idleDuration < RESUME_IDLE_THRESHOLD_MS) return;
+
+      isRecoveringRef.current = true;
+      lastRecoveryAtRef.current = now;
+      hiddenAtRef.current = null;
+      document.body.style.overflow = "unset";
+
+      try {
+        const supabase = createClient();
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser();
+
+        if (error || !user) {
+          router.replace("/login");
+          return;
+        }
+
+        startRefreshTransition(() => {
+          router.refresh();
+        });
+      } catch {
+        // Silencioso: no bloquear la UI si el dispositivo está sin red al despertar
+      } finally {
+        isRecoveringRef.current = false;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === "visible") {
+        void recoverOnResume(false);
+      }
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void recoverOnResume(true);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pageshow", handlePageShow);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [router]);
 
   // Cerrar el drawer con la tecla Escape
   useEffect(() => {
@@ -81,11 +151,17 @@ export function DashboardShell({
 
       {/* Área principal de contenido */}
       <div className="relative flex flex-col flex-1 min-w-0 overflow-hidden bg-slate-50 dark:bg-[#0B0F19] text-slate-900 dark:text-[#F8FAFC] transition-colors duration-300">
+        {isPendingRefresh && (
+          <div
+            aria-hidden="true"
+            className="fixed top-0 left-0 right-0 z-50 h-0.5 bg-amber-500 dark:bg-[#D4AF37] animate-pulse"
+          />
+        )}
         <InteractiveDotField />
         <Header onMenuToggle={() => setMobileMenuOpen(true)} />
 
-        <main className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full px-4 py-6 md:px-8 md:py-8 focus:outline-none">
-          <div className="w-full max-w-7xl mx-auto h-auto">{children}</div>
+        <main className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full min-w-0 px-4 py-6 md:px-8 md:py-8 focus:outline-none">
+          <div className="w-full max-w-7xl mx-auto min-w-0 h-auto">{children}</div>
         </main>
       </div>
     </div>
