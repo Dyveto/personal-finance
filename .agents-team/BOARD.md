@@ -3020,13 +3020,13 @@ Handoff status: COMPLETED
 >>>>>>> 823e01a46c21c366f7577a3bd22ab6ec7afe42c0
 # 10. FINAL RELEASE GATE
 
-Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
+Release Status: UNBLOCKED / APPROVED (develop - v1.6.0 listo para PR/merge hacia main)
 
 - [x] All implementation agents are COMPLETED.
-- [x] Security Agent AppSec & RLS audit completed (0 `service_role` leaks, strict `auth.uid()` ownership).
-- [x] QA verification checklist is complete with 431 unit tests passing.
+- [x] Security Agent AppSec & RLS audit completed (`[SEC-TRANSFER-01]` cerrado, 0 `service_role` leaks, strict `auth.uid()` ownership).
+- [x] QA verification checklist is complete with 456 unit tests passing (`36` suites).
 - [x] All required commands return exit code 0 (`tsc`, `lint`, `vitest`, `build`).
 - [x] Final QA verdict is APPROVED.
 
 Final QA Verdict: APPROVED
-All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (431/431 tests), and Next.js production build on branch `develop`.
+All mandatory checks passed with exit code 0 across TypeScript, ESLint, Vitest (456/456 tests), and Next.js production build on branch `develop`.

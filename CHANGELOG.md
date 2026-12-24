@@ -30,6 +30,22 @@ Antes de fusionar o promover cualquier cambio desde la rama `develop` a `main`, 
 
 ---
 
+## [v1.6.0] - 2026-12-23
+### Añadido
+- **Coma decimal opcional (`,`) en entradas monetarias COP (`NUMERIC(12,2)`)**: soporte de hasta 2 decimales con coma en `CopCurrencyInput` (`allowDecimals`), conversión del punto `.` en teclados móviles (iOS/Android), pasos de `1.000` en parte entera y conservación exacta con `Decimal.js` en `AccountForm`, `TransactionForm`, `PayStatementDialog`, `PositiveMoneySchema`, `NonNegativeMoneySchema` y `markExtractAsPaid`.
+- **Pagos parciales de extracto y estado real**: migración `20260414000000_statement_partial_payment_status.sql` (`statements_payment_rules`, `pay_credit_card_statement_atomic`, `recalculate_account_balance`), helper `calculateStatementBalanceStatus`, badge `ABONO PARCIAL` con remanente en `InstallmentProjectionsCard` y CTA de pago mientras exista deuda activa.
+- **Saldo adeudado consciente de fecha de corte**: helper `calculateEffectiveCardDebt` (`America/Bogota`) conectado en `CreditCardsClientView` para incluir cuota de manejo únicamente tras `closing_date` sin duplicar cargos contabilizados.
+- **Coherencia de fechas y vista previa de cuotas avanzadas**: `evaluateInstallmentDateCoherence` en `projections.ts`, guardrail en `createInstallmentPurchase`, vista previa de extractos afectados y banner de advertencia en `TransactionForm`, evitando desfases de cuotas pendientes.
+- **Optimización de navegación, recuperación móvil y skeletons**: `prefetch={true}` y feedback táctil inmediato en `Sidebar`, título dinámico en `Header`, recuperación segura tras suspensión/bfcache en `DashboardShell` y `loading.tsx` + `RouteSkeleton` en las 5 rutas del dashboard.
+
+### Mejoras y Correcciones
+- **Transferencias atómicas y `updateAccount`**: migración `20260413000000_harden_transfer_update_atomic.sql` (bloqueos `FOR UPDATE` ordenados por `id`, `ROUND(..., 2)` y recálculo deduplicado), reemplazo borrar-y-crear en ediciones estructurales de transferencias con respaldo de categorías pivote, validación previa de saldo con reversión y sincronización exacta de `initial_balance` en `updateAccount`.
+- **UX móvil y modales**: modal acotado (`max-h-[92dvh]`, cuerpo con scroll interno y header/footer fijos) en `dialog.tsx`, `AccountForm`, `AccountsClientView` y `CreditCardsClientView`; eliminación de desborde horizontal en filtros de `TransactionsClientView` y pestañas/KPIs de `AccountsClientView`.
+- **Seguridad y rendimiento**: eliminación de `browsing-topics=()` en `Permissions-Policy`, optimización de forced reflows en `InteractiveDotField`, cierre de `[SEC-TRANSFER-01]` (mensajes genéricos en español sin fuga de errores SQL/RPC) y migración `20260415000000_drop_legacy_rpc_overloads.sql` eliminando sobrecargas legadas (13 y 16 params).
+- **Conciliación de datos y pruebas**: conciliación verificada 5/5 cuentas con `diff = 0.00` en Supabase remoto (`faqflrvvzfqbilwakapn`) y suite Vitest ampliada a `36` archivos / `456` pruebas.
+
+---
+
 ## [v1.5.3] - 2026-11-21
 ### Añadido y Mejorado
 - **Gravamen a los Movimientos Financieros (4x1000 - GMF) por Cuenta**:
