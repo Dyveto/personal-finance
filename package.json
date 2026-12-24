@@ -9,7 +9,6 @@
     "lint": "eslint .",
     "test": "vitest",
     "test:run": "vitest run",
-    "orchestrate": "node scripts/orchestrate.mjs",
     "supabase:types": "supabase gen types typescript --remote > src/types/database.types.ts"
   },
   "dependencies": {
