@@ -1,4 +1,4 @@
-# Personal Finance System 💳📊
+# Personal Finance System 💳📊 (`v1.6.0`)
 
 Sistema Web de Finanzas Personales, Contabilidad y Control de Tarjetas de Crédito de alta precisión, construido con **Next.js 14 (App Router)**, **TypeScript**, **Tailwind CSS**, **Shadcn/UI**, **Supabase** y **Vitest**.
 
@@ -17,14 +17,22 @@ El sistema está diseñado específicamente bajo las reglas fiscales y financier
   - Configuración de cupo total aprobado, día de corte y día límite de pago.
   - Proyección de cuotas futuras agrupadas por mes de corte (`YYYY-MM`) y fecha límite de pago.
   - Cuota de manejo configurable con modalidades de cobro (`fixed_monthly`, `only_on_use`, `exempt_if_used`, `exempt`).
-  - Abono flexible y pagos de extracto con cálculo en vivo de 4x1000, validación de saldo disponible y reversión contable atómica.
+  - Abono flexible y pagos de extracto (`minimum`, `statement_total`, `full_debt`, `custom_payment`) con cálculo en vivo de 4x1000, soporte de abonos parciales con remanente real, validación de saldo disponible y reversión contable atómica.
+  - Saldo adeudado consciente de fecha de corte (`America/Bogota`): no suma cuota de manejo proyectada antes del corte y evita duplicar cargos ya contabilizados.
+  - Validación de coherencia de fechas y vista previa de extractos afectados en compras a cuotas avanzadas, evitando desfases hacia meses futuros.
   - **Invariante de Base de Datos**: Las compras diferidas se almacenan como una única transacción y se proyectan dinámicamente sin duplicar registros ficticios.
+- **Transferencias, Multi-Categoría, Préstamos y Bolsillos**:
+  - Transferencias entre cuentas (`type = 'transfer'`) excluidas de KPIs de ingresos/gastos, con edición atómica, `4×1000` solo en origen y reemplazo seguro con respaldo de categorías.
+  - Múltiples categorías por transacción (`transaction_categories`), préstamos por cobrar (`loans` / `loan_repayments`) con separación capital/interés, devoluciones/reembolsos no-ingreso y bolsillos por cuenta (`account_pockets`).
+- **Entradas Monetarias COP con Coma Decimal Opcional**:
+  - Componente `CopCurrencyInput` con separadores de miles en vivo (`es-CO`), pasos de `1.000`, `font-size >= 16px` en móvil y soporte opcional `allowDecimals` (coma `,` hasta 2 decimales, además de punto `.` en teclados móviles iOS/Android).
 - **Motor Financiero y Precisión Decimal**:
   - Cálculos con `decimal.js` (28 dígitos de precisión y redondeo `ROUND_HALF_UP`).
   - Distribución exacta de centavos residuales a la primera cuota: $\sum(\text{cuotas}) \equiv \text{monto total}$.
   - Manejo de fechas civiles sin desfases por conversiones UTC.
-- **Visualización y Reportes**:
-  - Gráficos interactivos con **Recharts** (Flujo mensual de ingresos vs. gastos y distribución porcentual por categorías).
+- **Visualización, Reportes y UX Móvil**:
+  - Gráficos interactivos con **Recharts**, métricas de promedio diario, "Te quedó", récords del período y gastos de trabajo/reembolsables.
+  - Navegación con prefetch, skeletons de ruta (`loading.tsx`), recuperación limpia tras suspensión en móvil y modales acotados con scroll interno (`max-h-[92dvh]`).
   - Formateo estándar en Pesos Colombianos (`$ 1.250.000,00 COP`).
 - **Seguridad y Autenticación**:
   - Middleware de protección de rutas en el Edge con `@supabase/ssr`.
@@ -194,7 +202,7 @@ El pipeline se dispara automáticamente en cada `push` o `pull_request` dirigido
 3. **Control de Calidad (QA Gates)**:
    - `npx tsc --noEmit`: Validación estricta de tipos en TypeScript (`strict: true`).
    - `npm run lint`: Análisis estático de código con ESLint.
-   - `npm run test:run`: Ejecución de la suite completa de más de 340 pruebas unitarias con Vitest.
+   - `npm run test:run`: Ejecución de la suite completa de `456` pruebas unitarias (`36` archivos) con Vitest.
    - `npm run build`: Compilación y optimización de producción para Next.js 14 App Router.
    > [!IMPORTANT]
    > Si **cualquiera** de estos pasos falla o genera un error, el pipeline se detiene inmediatamente con código de salida diferente de `0`, bloqueando el despliegue a Netlify y protegiendo el entorno de producción.
@@ -244,7 +252,7 @@ El proyecto cuenta con un conjunto de comandos estrictos de calidad integrados:
 | `npm run dev` | Inicia el servidor de desarrollo en `http://localhost:3000` con hot-reloading |
 | `npm run build` | Genera la compilación optimizada para producción |
 | `npm run start` | Inicia el servidor optimizado de producción |
-| `npm run test:run` | Ejecuta la suite completa de más de 340 pruebas unitarias con Vitest (modo CI) |
+| `npm run test:run` | Ejecuta la suite completa de `456` pruebas unitarias (`36` archivos) con Vitest (modo CI) |
 | `npm run test` | Ejecuta Vitest en modo interactivo con recarga en caliente |
 | `npm run lint` | Ejecuta el análisis estático de código con ESLint |
 | `npx tsc --noEmit` | Verifica la integridad de tipos en TypeScript (`strict: true`) |
@@ -255,7 +263,7 @@ El proyecto cuenta con un conjunto de comandos estrictos de calidad integrados:
 
 1. **Aislamiento Total por RLS**: Ninguna consulta puede acceder a datos ajenos; PostgreSQL descarta cualquier acceso donde `user_id != auth.uid()`.
 2. **Cero Confianza en el Cliente**: El `user_id` nunca se recibe ni se acepta en las mutaciones de Server Actions. Se deriva directamente de la sesión criptográfica del token de Supabase.
-3. **Manejo de Moneda Positiva**: Todos los montos se almacenan estrictamente como valores positivos (`NUMERIC(12,2)`); el campo `transaction_type` (`income` o `expense`) define su naturaleza contable.
+3. **Manejo de Moneda Positiva**: Todos los montos se almacenan estrictamente como valores positivos (`NUMERIC(12,2)`); el campo `transaction_type` (`income`, `expense` o `transfer`) define su naturaleza contable.
 4. **Fechas Civiles**: Las operaciones de corte y pago se procesan con formato civil estándar `YYYY-MM-DD`, evitando que los husos horarios modifiquen el día de la transacción.
 
 ---
