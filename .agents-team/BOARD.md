@@ -2994,6 +2994,18 @@ Task: Alineación de `Saldo actual adeudado` en `CreditCardsClientView.tsx` con 
 3. Añadida prueba unitaria pre-corte, post-corte sin contabilizar y post-corte ya contabilizada en `tests/unit/statement-payments.test.ts` (`29` pruebas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND, BACKEND & QA AGENTS (Coherencia de Fechas en Compras a Cuotas Avanzadas)
+Task: Advertencia en UI, guardrail backend y prevención de desfase en proyecciones de cuotas avanzadas en `develop` (sin tocar `main`):
+1. `src/lib/finance/projections.ts`:
+   - Añadida `evaluateInstallmentDateCoherence` con tolerancia de 1 ciclo cerca del `closing_day` (`America/Bogota`) y cálculo de `pendingStatementMonths`.
+   - Extendido `projectTransactionInstallments` / `projectPendingInstallments` con parámetro opcional `referenceDate` para anclar cuotas pendientes al ciclo vigente cuando hay cuotas avanzadas con fecha reciente/incoherente (evitando que `6/10`..`10/10` se proyecten desplazadas a meses lejanos).
+2. `src/features/transactions/actions/transaction-actions.ts`:
+   - `createInstallmentPurchase` consulta `closing_day`/`payment_due_day`, rechaza compras futuras con cuotas ya pagadas y registra advertencia estructurada si la fecha es inconsistente.
+3. `src/features/transactions/components/TransactionForm.tsx`:
+   - Muestra vista previa de los meses de extracto afectados (`firstPendingStatementMonth → lastPendingStatementMonth`) y banner de advertencia cuando `!coherence.isCoherent`.
+4. `tests/unit/installment-history-and-interest.test.ts`: añadidas pruebas unitarias para compra normal, compra con tolerancia cerca del corte y compra con cuotas avanzadas + fecha incoherente (y anclaje de `6/10`..`10/10`).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)

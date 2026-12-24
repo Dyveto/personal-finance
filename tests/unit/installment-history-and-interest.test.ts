@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Decimal from "decimal.js";
 import {
+  evaluateInstallmentDateCoherence,
   projectTransactionInstallments,
   projectPendingInstallments,
 } from "@/lib/finance/projections";
@@ -733,6 +734,76 @@ describe("QA & Security: Deuda Diferida Iniciada, Intereses, Pagos con 4x1000 y 
         expect(result.error).toContain("Payment account not found or access denied");
       }
       expect(eqOriginUserSpy).toHaveBeenCalledWith("user_id", validUserId);
+    });
+  });
+
+  describe("5. Coherencia de fechas y anclaje de cuotas avanzadas", () => {
+    it("compra normal a cuotas (0 pagadas) es coherente y proyecta meses secuenciales", () => {
+      const res = evaluateInstallmentDateCoherence({
+        transactionDate: "2026-12-23",
+        closingDay: 15,
+        paymentDueDay: 4,
+        totalInstallments: 6,
+        paidInstallmentsCount: 0,
+        referenceDate: "2026-12-23",
+      });
+
+      expect(res.isCoherent).toBe(true);
+      expect(res.warning).toBeNull();
+      expect(res.firstPendingStatementMonth).toBe("2027-01");
+      expect(res.lastPendingStatementMonth).toBe("2027-06");
+      expect(res.pendingStatementMonths).toHaveLength(6);
+    });
+
+    it("compra ya iniciada con tolerancia razonable cerca del día de corte no lanza falsa alarma", () => {
+      const res = evaluateInstallmentDateCoherence({
+        transactionDate: "2026-11-14",
+        closingDay: 15,
+        paymentDueDay: 4,
+        totalInstallments: 6,
+        paidInstallmentsCount: 2,
+        referenceDate: "2026-12-23",
+      });
+
+      expect(res.isCoherent).toBe(true);
+      expect(res.warning).toBeNull();
+      expect(res.isFuturePurchaseWithPaid).toBe(false);
+    });
+
+    it("compra con cuotas avanzadas y fecha incoherente emite advertencia y evita desfase 2027-06..2027-10", () => {
+      const res = evaluateInstallmentDateCoherence({
+        transactionDate: "2026-12-23",
+        closingDay: 15,
+        paymentDueDay: 4,
+        totalInstallments: 10,
+        paidInstallmentsCount: 5,
+        referenceDate: "2026-12-23",
+      });
+
+      expect(res.isCoherent).toBe(false);
+      expect(res.warning).toContain("5 cuota(s) ya pagada(s)");
+      expect(res.firstPendingStatementMonth).toBe("2027-01");
+      expect(res.lastPendingStatementMonth).toBe("2027-05");
+
+      const pending = projectPendingInstallments(
+        {
+          id: "tx-adv",
+          description: "Compra avanzada",
+          amount: 1000000,
+          transaction_date: "2026-12-23",
+          is_installment: true,
+          installment_count: 10,
+          paid_installments_count: 5,
+        },
+        { id: validCardId, name: "Nu credito", closing_day: 15, payment_due_day: 4 },
+        { referenceDate: "2026-12-23" }
+      );
+
+      expect(pending).toHaveLength(5);
+      expect(pending[0].installmentNumber).toBe(6);
+      expect(pending[0].statementMonth).toBe("2027-01");
+      expect(pending[4].installmentNumber).toBe(10);
+      expect(pending[4].statementMonth).toBe("2027-05");
     });
   });
 });
