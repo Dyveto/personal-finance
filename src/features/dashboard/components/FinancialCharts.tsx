@@ -805,61 +805,37 @@ export function FinancialCharts({
         </div>
 
         {!activePeriodMetrics.records.largestExpense ? (
-          <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] text-xs text-slate-500 dark:text-[#94A3B8] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+          <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] text-xs text-slate-500 dark:text-[#94A3B8]">
             <span>Sin gastos reales registrados en este período.</span>
-            <span className="font-semibold text-[#10B981]">
-              {activePeriodMetrics.records.zeroSpendDaysCount} días sin gastar
-            </span>
           </div>
         ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                 Gasto más grande
               </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
+              <span className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
                 {formatMoneyCOP(activePeriodMetrics.records.largestExpense.amount)}
               </span>
-              <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block truncate">
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] block truncate">
                 {activePeriodMetrics.records.largestExpense.description}
               </span>
             </div>
 
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                 Día más caro
               </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
+              <span className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
                 {activePeriodMetrics.records.mostExpensiveDay
                   ? formatMoneyCOP(activePeriodMetrics.records.mostExpensiveDay.totalAmount)
                   : "$0"}
               </span>
               {activePeriodMetrics.records.mostExpensiveDay && (
-                <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
+                <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                   {activePeriodMetrics.records.mostExpensiveDay.date}
                 </span>
               )}
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
-                Días sin gastar
-              </span>
-              <span className="font-heading font-bold text-[#10B981] block">
-                {activePeriodMetrics.records.zeroSpendDaysCount} días
-              </span>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
-                Gasto promedio
-              </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
-                {formatMoneyCOP(activePeriodMetrics.records.averageExpensePerTx)}
-              </span>
-              <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
-                Por movimiento real
-              </span>
             </div>
           </div>
         )}

@@ -59,7 +59,7 @@ export const WIDGET_METADATA: Record<string, WidgetMeta> = {
   period_records: {
     id: "period_records",
     name: "Récords del Período",
-    description: "Gasto más grande, día más caro, días sin gastar y gasto promedio",
+    description: "Gasto más grande y día más caro",
     icon: "trophy",
   },
   pockets_summary: {

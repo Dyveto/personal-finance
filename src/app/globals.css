@@ -208,6 +208,44 @@
   overscroll-behavior-y: contain;
 }
 
+/* Altura segura para modales flotantes con fallback previo a dvh (Safari/Chrome/Firefox) */
+.modal-safe-height {
+  max-height: calc(100% - 32px);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px);
+}
+
+/* Barra de scroll oculta (Firefox, Safari/WebKit, Chromium) */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Foco sutil de alto contraste dentro de modales (sin halo amarillo excesivo) */
+.modal-focus-subtle :is(input, select, textarea, button, [role="combobox"]):focus,
+.modal-focus-subtle :is(input, select, textarea, button, [role="combobox"]):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(100, 116, 139, 0.55);
+}
+
+.dark .modal-focus-subtle :is(input, select, textarea, button, [role="combobox"]):focus,
+.dark .modal-focus-subtle :is(input, select, textarea, button, [role="combobox"]):focus-visible {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+
+.modal-focus-subtle :focus-within {
+  --tw-ring-color: rgba(100, 116, 139, 0.5);
+}
+
+.dark .modal-focus-subtle :focus-within {
+  --tw-ring-color: rgba(255, 255, 255, 0.3);
+}
+
 /* Safe areas iOS/Safari con fallback seguro */
 .safe-header {
   padding-top: max(12px, env(safe-area-inset-top));

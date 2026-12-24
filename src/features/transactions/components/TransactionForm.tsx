@@ -857,7 +857,7 @@ export function TransactionForm({
           aria-haspopup="listbox"
           aria-expanded={isCategoryDropdownOpen}
           onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
-          className="w-full max-w-full min-w-0 h-11 px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] flex items-center justify-between gap-2 text-left text-base text-slate-800 dark:text-[#F8FAFC] hover:border-amber-500/40 focus:outline-none focus:ring-2 focus:ring-amber-500/50 dark:focus:ring-[#D4AF37]/50 transition-colors"
+          className="w-full max-w-full min-w-0 h-11 px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.1] flex items-center justify-between gap-2 text-left text-base text-slate-800 dark:text-[#F8FAFC] hover:border-slate-300 dark:hover:border-white/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-slate-400/60 dark:focus-visible:ring-white/30 transition-colors"
         >
           <span className="truncate min-w-0">
             {currentCategoryIds.length === 0 ? (

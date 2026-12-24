@@ -93,58 +93,37 @@ export function DashboardMetricsSummary({
               Récords del período
             </h3>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                 Gasto más grande
               </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words">
+              <span className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words">
                 {metrics.records.largestExpense
                   ? formatMoneyCOP(metrics.records.largestExpense.amount)
                   : "$0"}
               </span>
               {metrics.records.largestExpense && (
-                <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block truncate">
+                <span className="text-xs text-slate-500 dark:text-[#94A3B8] block truncate">
                   {metrics.records.largestExpense.description}
                 </span>
               )}
             </div>
 
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                 Día más caro
               </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words">
+              <span className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words">
                 {metrics.records.mostExpensiveDay
                   ? formatMoneyCOP(metrics.records.mostExpensiveDay.totalAmount)
                   : "$0"}
               </span>
               {metrics.records.mostExpensiveDay && (
-                <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
+                <span className="text-xs text-slate-500 dark:text-[#94A3B8] block">
                   {metrics.records.mostExpensiveDay.date}
                 </span>
               )}
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
-                Días sin gastar
-              </span>
-              <span className="font-heading font-bold text-[#10B981]">
-                {metrics.records.zeroSpendDaysCount} días
-              </span>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
-              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
-                Gasto promedio
-              </span>
-              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words">
-                {formatMoneyCOP(metrics.records.averageExpensePerTx)}
-              </span>
-              <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
-                Por movimiento real
-              </span>
             </div>
           </div>
         </div>

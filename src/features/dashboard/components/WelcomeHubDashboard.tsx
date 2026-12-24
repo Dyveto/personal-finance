@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
+import React, { useState, useEffect, useCallback, useTransition } from "react";
 import Link from "next/link";
 import {
   SlidersHorizontal,
@@ -20,8 +20,39 @@ import type {
 } from "@/types/database.types";
 import {
   DEFAULT_DASHBOARD_WIDGET_ORDER,
+  DashboardLayoutSchema,
+  reconcileDashboardLayout,
   type DashboardLayoutConfig,
 } from "@/lib/validations/finance";
+
+const LAYOUT_CACHE_PREFIX = "pfs_dashboard_layout_v2_";
+
+function getLayoutCacheKey(userId: string | null | undefined): string | null {
+  return userId ? `${LAYOUT_CACHE_PREFIX}${userId}` : null;
+}
+
+function readCachedLayout(cacheKey: string | null): DashboardLayoutConfig | null {
+  if (!cacheKey || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsedJson: unknown = JSON.parse(raw);
+    const parsed = DashboardLayoutSchema.safeParse(parsedJson);
+    if (!parsed.success) return null;
+    return reconcileDashboardLayout(parsed.data);
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedLayout(cacheKey: string | null, layout: DashboardLayoutConfig): void {
+  if (!cacheKey || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(cacheKey, JSON.stringify(layout));
+  } catch {
+    // Silencioso si localStorage está bloqueado o lleno (Safari modo privado)
+  }
+}
 import { saveDashboardLayout } from "@/features/dashboard/actions/dashboard-actions";
 import {
   FinancialCharts,
@@ -45,11 +76,13 @@ import {
 } from "@/features/dashboard/components/WelcomeHubManagerModal";
 
 interface WelcomeHubDashboardProps {
+  userId?: string | null;
   accounts: AccountRow[];
   transactions: TransactionRow[];
   categories: CategoryRow[];
   statements: CreditCardStatementRow[];
   initialLayout?: DashboardLayoutConfig | null;
+  layoutLoadError?: boolean;
   loans?: LoanWithSummary[];
   pocketsSummary?: {
     totalAllocated: string;
@@ -67,11 +100,13 @@ interface WelcomeHubDashboardProps {
 }
 
 export function WelcomeHubDashboard({
+  userId = null,
   accounts,
   transactions,
   categories,
   statements,
   initialLayout,
+  layoutLoadError = false,
   loans = [],
   pocketsSummary,
   dashboardMetrics,
@@ -84,40 +119,52 @@ export function WelcomeHubDashboard({
   allProjections,
 }: WelcomeHubDashboardProps) {
   const [isLoansOpen, setIsLoansOpen] = useState(false);
-  // Configuración predeterminada segura (sincroniza secciones nuevas en layouts guardados)
-  const fallbackOrder = [...DEFAULT_DASHBOARD_WIDGET_ORDER];
-  const savedOrder =
-    initialLayout?.widget_order && initialLayout.widget_order.length > 0
-      ? initialLayout.widget_order
-      : fallbackOrder;
-  const savedOrderSet = new Set(savedOrder);
-  const missingFromSaved = fallbackOrder.filter((id) => !savedOrderSet.has(id));
-  const initialOrder = [...savedOrder, ...missingFromSaved];
+  const cacheKey = getLayoutCacheKey(userId);
 
-  const baseVisible =
-    initialLayout?.visible_widgets !== undefined
-      ? initialLayout.visible_widgets
-      : fallbackOrder;
-  const initialVisible = Array.from(new Set([...baseVisible, ...missingFromSaved]));
-  const initialCollapsed = initialLayout?.collapsed_widgets || [];
+  // Reconciliación inicial estricta (regla anti-reaparición de secciones ocultas)
+  const reconciledInitial = reconcileDashboardLayout(initialLayout);
 
   // Estado del layout
-  const [widgetOrder, setWidgetOrder] = useState<string[]>(initialOrder);
-  const [visibleWidgets, setVisibleWidgets] = useState<string[]>(initialVisible);
-  const [collapsedWidgets, setCollapsedWidgets] = useState<string[]>(initialCollapsed);
+  const [widgetOrder, setWidgetOrder] = useState<string[]>(reconciledInitial.widget_order);
+  const [visibleWidgets, setVisibleWidgets] = useState<string[]>(reconciledInitial.visible_widgets);
+  const [hiddenWidgets, setHiddenWidgets] = useState<string[]>(reconciledInitial.hidden_widgets);
+  const [collapsedWidgets, setCollapsedWidgets] = useState<string[]>(
+    reconciledInitial.collapsed_widgets
+  );
 
   // Snapshot de estado guardado para rollback ante cancelación
-  const [savedSnapshot, setSavedSnapshot] = useState<DashboardLayoutConfig>({
-    widget_order: initialOrder,
-    visible_widgets: initialVisible,
-    collapsed_widgets: initialCollapsed,
-  });
+  const [savedSnapshot, setSavedSnapshot] = useState<DashboardLayoutConfig>(reconciledInitial);
+  const [lastPendingLayout, setLastPendingLayout] = useState<DashboardLayoutConfig | null>(null);
 
   // Estados de interfaz y feedback
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [isManagerModalOpen, setIsManagerModalOpen] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Sincronizar caché local por user_id para evitar parpadeo y proteger ante fallos de lectura DB
+  useEffect(() => {
+    if (!cacheKey) return;
+
+    if (layoutLoadError || !initialLayout) {
+      const cached = readCachedLayout(cacheKey);
+      if (cached) {
+        setWidgetOrder(cached.widget_order);
+        setVisibleWidgets(cached.visible_widgets);
+        setHiddenWidgets(cached.hidden_widgets);
+        setCollapsedWidgets(cached.collapsed_widgets);
+        setSavedSnapshot(cached);
+      } else if (layoutLoadError) {
+        setErrorMessage(
+          "No se pudieron cargar tus preferencias guardadas desde la nube. Intenta recargar en unos segundos."
+        );
+      }
+      return;
+    }
+
+    const synced = reconcileDashboardLayout(initialLayout);
+    writeCachedLayout(cacheKey, synced);
+  }, [cacheKey, initialLayout, layoutLoadError]);
 
   // Drag and drop states
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
@@ -132,19 +179,68 @@ export function WelcomeHubDashboard({
     (a) => a.account_type === "credit_card"
   );
 
-  // Reordenar mediante flechas
-  const handleMoveWidget = (id: string, direction: "up" | "down") => {
-    setWidgetOrder((prev) => {
-      const index = prev.indexOf(id);
-      if (index === -1) return prev;
-      const targetIndex = direction === "up" ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
+  // Persistir inmediatamente en caché local + Supabase sin revertir la UI si falla el upsert
+  const persistLayout = useCallback(
+    (nextLayout: DashboardLayoutConfig, exitEditing = false) => {
+      const normalized = reconcileDashboardLayout(nextLayout);
+      setWidgetOrder(normalized.widget_order);
+      setVisibleWidgets(normalized.visible_widgets);
+      setHiddenWidgets(normalized.hidden_widgets);
+      setCollapsedWidgets(normalized.collapsed_widgets);
+      writeCachedLayout(cacheKey, normalized);
+      setErrorMessage(null);
+      setLastPendingLayout(normalized);
 
-      const newOrder = [...prev];
-      const temp = newOrder[index];
-      newOrder[index] = newOrder[targetIndex];
-      newOrder[targetIndex] = temp;
-      return newOrder;
+      if (authRequired) return;
+
+      startTransition(async () => {
+        try {
+          const result = await saveDashboardLayout(normalized);
+          if (result && typeof result === "object" && "success" in result && result.success) {
+            setSavedSnapshot(result.data);
+            writeCachedLayout(cacheKey, result.data);
+            setLastPendingLayout(null);
+            if (exitEditing) {
+              setSaveFeedback("¡Diseño del Dashboard guardado exitosamente!");
+              setIsEditing(false);
+              setTimeout(() => {
+                setSaveFeedback(null);
+              }, 4000);
+            }
+          } else {
+            const msg =
+              result && typeof result === "object" && "error" in result && typeof result.error === "string"
+                ? result.error
+                : "No se pudo sincronizar la personalización con la nube. Tus cambios siguen visibles en este dispositivo.";
+            setErrorMessage(msg);
+          }
+        } catch {
+          setErrorMessage(
+            "Sin conexión para guardar en la nube. Tus cambios siguen guardados en este dispositivo."
+          );
+        }
+      });
+    },
+    [authRequired, cacheKey]
+  );
+
+  // Reordenar mediante flechas (guardado inmediato)
+  const handleMoveWidget = (id: string, direction: "up" | "down") => {
+    const index = widgetOrder.indexOf(id);
+    if (index === -1) return;
+    const targetIndex = direction === "up" ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= widgetOrder.length) return;
+
+    const newOrder = [...widgetOrder];
+    const temp = newOrder[index];
+    newOrder[index] = newOrder[targetIndex];
+    newOrder[targetIndex] = temp;
+
+    persistLayout({
+      widget_order: newOrder,
+      visible_widgets: visibleWidgets,
+      hidden_widgets: hiddenWidgets,
+      collapsed_widgets: collapsedWidgets,
     });
   };
 
@@ -173,16 +269,19 @@ export function WelcomeHubDashboard({
       return;
     }
 
-    setWidgetOrder((prev) => {
-      const fromIndex = prev.indexOf(draggedWidgetId);
-      const toIndex = prev.indexOf(targetId);
-      if (fromIndex === -1 || toIndex === -1) return prev;
-
-      const updated = [...prev];
+    const fromIndex = widgetOrder.indexOf(draggedWidgetId);
+    const toIndex = widgetOrder.indexOf(targetId);
+    if (fromIndex !== -1 && toIndex !== -1) {
+      const updated = [...widgetOrder];
       const [movedItem] = updated.splice(fromIndex, 1);
       updated.splice(toIndex, 0, movedItem);
-      return updated;
-    });
+      persistLayout({
+        widget_order: updated,
+        visible_widgets: visibleWidgets,
+        hidden_widgets: hiddenWidgets,
+        collapsed_widgets: collapsedWidgets,
+      });
+    }
 
     setDraggedWidgetId(null);
     setDragOverWidgetId(null);
@@ -193,69 +292,67 @@ export function WelcomeHubDashboard({
     setDragOverWidgetId(null);
   };
 
-  // Alternar visibilidad de un widget
+  // Alternar visibilidad de un widget (guardado inmediato con regla anti-reaparición)
   const handleToggleVisibility = (id: string) => {
-    setVisibleWidgets((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id);
-      } else {
-        return [...prev, id];
-      }
+    const isCurrentlyVisible = visibleWidgets.includes(id);
+    const nextVisible = isCurrentlyVisible
+      ? visibleWidgets.filter((item) => item !== id)
+      : Array.from(new Set([...visibleWidgets, id]));
+    const nextHidden = isCurrentlyVisible
+      ? Array.from(new Set([...hiddenWidgets, id]))
+      : hiddenWidgets.filter((item) => item !== id);
+
+    persistLayout({
+      widget_order: widgetOrder,
+      visible_widgets: nextVisible,
+      hidden_widgets: nextHidden,
+      collapsed_widgets: collapsedWidgets,
     });
   };
 
-  // Mostrar todos los widgets
+  // Mostrar todos los widgets (guardado inmediato)
   const handleShowAll = () => {
-    setVisibleWidgets([...widgetOrder]);
+    persistLayout({
+      widget_order: widgetOrder,
+      visible_widgets: [...widgetOrder],
+      hidden_widgets: [],
+      collapsed_widgets: collapsedWidgets,
+    });
   };
 
-  // Restablecer valores predeterminados
+  // Restablecer valores predeterminados (guardado inmediato)
   const handleResetToDefaults = () => {
-    setWidgetOrder([...DEFAULT_DASHBOARD_WIDGET_ORDER]);
-    setVisibleWidgets([...DEFAULT_DASHBOARD_WIDGET_ORDER]);
-    setCollapsedWidgets([]);
+    persistLayout({
+      widget_order: [...DEFAULT_DASHBOARD_WIDGET_ORDER],
+      visible_widgets: [...DEFAULT_DASHBOARD_WIDGET_ORDER],
+      hidden_widgets: [],
+      collapsed_widgets: [],
+    });
   };
 
-  // Cancelar cambios y revertir a snapshot
+  // Cancelar edición y revertir al último snapshot confirmado en DB
   const handleCancel = () => {
     setWidgetOrder(savedSnapshot.widget_order);
     setVisibleWidgets(savedSnapshot.visible_widgets);
+    setHiddenWidgets(savedSnapshot.hidden_widgets);
     setCollapsedWidgets(savedSnapshot.collapsed_widgets);
+    writeCachedLayout(cacheKey, savedSnapshot);
+    setLastPendingLayout(null);
     setIsEditing(false);
     setErrorMessage(null);
   };
 
-  // Guardar configuración en Supabase
+  // Guardar configuración y cerrar modo edición
   const handleSave = () => {
-    setErrorMessage(null);
-    startTransition(async () => {
-      try {
-        const payload: DashboardLayoutConfig = {
-          widget_order: widgetOrder,
-          visible_widgets: visibleWidgets,
-          collapsed_widgets: collapsedWidgets,
-        };
-
-        const result = await saveDashboardLayout(payload);
-        if (result && typeof result === "object" && "success" in result && result.success) {
-          setSavedSnapshot(payload);
-          setSaveFeedback("¡Diseño del Dashboard guardado exitosamente!");
-          setIsEditing(false);
-          setTimeout(() => {
-            setSaveFeedback(null);
-          }, 4000);
-        } else {
-          setErrorMessage(
-            result && typeof result === "object" && "error" in result && typeof result.error === "string"
-              ? result.error
-              : "No se pudo guardar la personalización del dashboard."
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Error desconocido al guardar";
-        setErrorMessage(msg);
-      }
-    });
+    persistLayout(
+      {
+        widget_order: widgetOrder,
+        visible_widgets: visibleWidgets,
+        hidden_widgets: hiddenWidgets,
+        collapsed_widgets: collapsedWidgets,
+      },
+      true
+    );
   };
 
   // Renderizar componente específico según ID
@@ -337,7 +434,7 @@ export function WelcomeHubDashboard({
   const totalCount = availableWidgetOrder.length;
 
   return (
-    <div className="space-y-8 relative pb-16">
+    <div className="space-y-8 relative w-full max-w-full min-w-0 overflow-x-clip pb-[calc(6rem+env(safe-area-inset-bottom))]">
       {/* Cabecera del Dashboard con disparador de Modo Edición */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -403,19 +500,33 @@ export function WelcomeHubDashboard({
         </div>
       )}
 
-      {/* Banner de feedback de error si ocurre */}
+      {/* Banner de feedback de error recuperable (sin revertir silenciosamente la UI) */}
       {errorMessage && (
-        <div className="p-4 rounded-xl border border-[#F43F5E]/40 bg-[#F43F5E]/10 flex items-center justify-between gap-3 text-sm text-[#F43F5E]">
-          <span>{errorMessage}</span>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setErrorMessage(null)}
-            className="text-xs text-[#F43F5E] hover:bg-[#F43F5E]/10"
-          >
-            Cerrar
-          </Button>
+        <div className="p-4 rounded-xl border border-[#F43F5E]/40 bg-[#F43F5E]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-[#F43F5E]">
+          <span className="min-w-0 break-words">{errorMessage}</span>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {lastPendingLayout && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isPending}
+                onClick={() => persistLayout(lastPendingLayout)}
+                className="text-xs border-[#F43F5E]/40 text-[#F43F5E] hover:bg-[#F43F5E]/10 rounded-xl"
+              >
+                Reintentar
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setErrorMessage(null)}
+              className="text-xs text-[#F43F5E] hover:bg-[#F43F5E]/10 rounded-xl"
+            >
+              Cerrar
+            </Button>
+          </div>
         </div>
       )}
 
@@ -526,7 +637,7 @@ export function WelcomeHubDashboard({
       </div>
 
       {/* Botón Flotante Dinámico en la esquina inferior derecha */}
-      <div className="fixed bottom-6 right-6 z-40">
+      <div className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] right-[max(1.5rem,env(safe-area-inset-right))] z-40">
         {isEditing ? (
           <Button
             type="button"

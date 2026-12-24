@@ -645,19 +645,24 @@ export function TransactionsClientView({
                 <span>Nueva Transacción</span>
               </Button>
             </DialogTrigger>
-            <DialogContent className="left-0 right-0 translate-x-0 mx-3 sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:mx-auto w-auto max-w-[calc(100vw-max(1.5rem,env(safe-area-inset-left))-max(1.5rem,env(safe-area-inset-right)))] sm:w-full sm:max-w-lg max-h-[calc(100dvh-max(1.5rem,env(safe-area-inset-top))-max(1.5rem,env(safe-area-inset-bottom)))] overflow-y-auto overflow-x-hidden touch-scroll box-border bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-5 sm:p-6">
-              <DialogHeader className="text-left pr-6">
+            <DialogContent
+              centered
+              className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] shadow-2xl"
+            >
+              <DialogHeader className="shrink-0 text-left px-4 pt-5 pb-3.5 pr-12 sm:px-6 border-b border-slate-200/80 dark:border-white/[0.08]">
                 <DialogTitle className="text-xl font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Registrar Transacción</DialogTitle>
                 <DialogDescription className="text-sm text-slate-600 dark:text-[#CBD5E1]">
                   Ingresa los detalles del movimiento. En tarjetas de crédito puedes diferir a cuotas.
                 </DialogDescription>
               </DialogHeader>
-              <TransactionForm
-                accounts={accounts}
-                categories={categories}
-                onSuccess={handleTransactionCreated}
-                onCancel={() => setIsDialogOpen(false)}
-              />
+              <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-scroll no-scrollbar modal-focus-subtle px-4 py-4 sm:px-6">
+                <TransactionForm
+                  accounts={accounts}
+                  categories={categories}
+                  onSuccess={handleTransactionCreated}
+                  onCancel={() => setIsDialogOpen(false)}
+                />
+              </div>
             </DialogContent>
           </Dialog>
         </div>
@@ -922,58 +927,62 @@ export function TransactionsClientView({
         )}
 
         {/* Fila 3: Pestañas de Tipo */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 min-w-0">
-          <div className="w-full max-w-full overflow-x-auto pb-1">
-            <div className="flex items-center gap-2 w-max min-w-full">
-              <Button
-                variant={typeFilter === "all" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => handleTypeFilterChange("all")}
-                className={
-                  typeFilter === "all"
-                    ? "shrink-0 whitespace-nowrap bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs shadow-[0_0_12px_rgba(217,119,6,0.25)]"
-                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-                }
-              >
-                Todos ({transactions.length})
-              </Button>
-              <Button
-                variant={typeFilter === "income" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => handleTypeFilterChange("income")}
-                className={
-                  typeFilter === "income"
-                    ? "shrink-0 whitespace-nowrap bg-[#10B981] text-white hover:bg-emerald-600 rounded-xl text-xs shadow-[0_0_12px_rgba(16,185,129,0.25)]"
-                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-                }
-              >
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 w-full max-w-full min-w-0 overflow-x-clip">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center w-full max-w-full min-w-0">
+            <Button
+              variant={typeFilter === "all" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => handleTypeFilterChange("all")}
+              className={
+                typeFilter === "all"
+                  ? "w-full sm:w-auto min-w-0 px-3 py-2 h-auto bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs shadow-[0_0_12px_rgba(217,119,6,0.25)]"
+                  : "w-full sm:w-auto min-w-0 px-3 py-2 h-auto text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+              }
+            >
+              <span className="truncate">Todos ({transactions.length})</span>
+            </Button>
+            <Button
+              variant={typeFilter === "income" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => handleTypeFilterChange("income")}
+              className={
+                typeFilter === "income"
+                  ? "w-full sm:w-auto min-w-0 px-3 py-2 h-auto bg-[#10B981] text-white hover:bg-emerald-600 rounded-xl text-xs shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+                  : "w-full sm:w-auto min-w-0 px-3 py-2 h-auto text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+              }
+            >
+              <span className="truncate">
                 Ingresos ({transactions.filter((t) => t.transaction_type === "income").length})
-              </Button>
-              <Button
-                variant={typeFilter === "expense" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => handleTypeFilterChange("expense")}
-                className={
-                  typeFilter === "expense"
-                    ? "shrink-0 whitespace-nowrap bg-[#F43F5E] text-white hover:bg-rose-600 rounded-xl text-xs shadow-[0_0_12px_rgba(244,63,94,0.25)]"
-                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-                }
-              >
+              </span>
+            </Button>
+            <Button
+              variant={typeFilter === "expense" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => handleTypeFilterChange("expense")}
+              className={
+                typeFilter === "expense"
+                  ? "w-full sm:w-auto min-w-0 px-3 py-2 h-auto bg-[#F43F5E] text-white hover:bg-rose-600 rounded-xl text-xs shadow-[0_0_12px_rgba(244,63,94,0.25)]"
+                  : "w-full sm:w-auto min-w-0 px-3 py-2 h-auto text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+              }
+            >
+              <span className="truncate">
                 Gastos ({transactions.filter((t) => t.transaction_type === "expense").length})
-              </Button>
-              <Button
-                variant={typeFilter === "transfer" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => handleTypeFilterChange("transfer")}
-                className={
-                  typeFilter === "transfer"
-                    ? "shrink-0 whitespace-nowrap bg-sky-600 text-white hover:bg-sky-700 rounded-xl text-xs shadow-[0_0_12px_rgba(2,132,199,0.25)]"
-                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-                }
-              >
+              </span>
+            </Button>
+            <Button
+              variant={typeFilter === "transfer" ? "default" : "ghost"}
+              size="sm"
+              onClick={() => handleTypeFilterChange("transfer")}
+              className={
+                typeFilter === "transfer"
+                  ? "w-full sm:w-auto min-w-0 px-3 py-2 h-auto bg-sky-600 text-white hover:bg-sky-700 rounded-xl text-xs shadow-[0_0_12px_rgba(2,132,199,0.25)]"
+                  : "w-full sm:w-auto min-w-0 px-3 py-2 h-auto text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+              }
+            >
+              <span className="truncate">
                 Transferencias ({transactions.filter((t) => t.transaction_type === "transfer").length})
-              </Button>
-            </div>
+              </span>
+            </Button>
           </div>
 
           {/* Badges de Palabras clave de Búsqueda (Multi-Tag OR) */}
@@ -1706,21 +1715,26 @@ export function TransactionsClientView({
         open={Boolean(editingTransaction)}
         onOpenChange={(open) => !open && setEditingTransaction(null)}
       >
-        <DialogContent className="left-0 right-0 translate-x-0 mx-3 sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:mx-auto w-auto max-w-[calc(100vw-max(1.5rem,env(safe-area-inset-left))-max(1.5rem,env(safe-area-inset-right)))] sm:w-full sm:max-w-lg max-h-[calc(100dvh-max(1.5rem,env(safe-area-inset-top))-max(1.5rem,env(safe-area-inset-bottom)))] overflow-y-auto overflow-x-hidden touch-scroll box-border bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-5 sm:p-6">
-          <DialogHeader className="text-left pr-6">
+        <DialogContent
+          centered
+          className="bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] shadow-2xl"
+        >
+          <DialogHeader className="shrink-0 text-left px-4 pt-5 pb-3.5 pr-12 sm:px-6 border-b border-slate-200/80 dark:border-white/[0.08]">
             <DialogTitle className="text-xl font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Transacción</DialogTitle>
             <DialogDescription className="text-sm text-slate-600 dark:text-[#CBD5E1]">
               Modifica los detalles del movimiento. Los saldos de las cuentas se recalcularán automáticamente.
             </DialogDescription>
           </DialogHeader>
           {editingTransaction && (
-            <TransactionForm
-              accounts={accounts}
-              categories={categories}
-              initialData={editingTransaction}
-              onSuccess={handleTransactionUpdated}
-              onCancel={() => setEditingTransaction(null)}
-            />
+            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-scroll no-scrollbar modal-focus-subtle px-4 py-4 sm:px-6">
+              <TransactionForm
+                accounts={accounts}
+                categories={categories}
+                initialData={editingTransaction}
+                onSuccess={handleTransactionUpdated}
+                onCancel={() => setEditingTransaction(null)}
+              />
+            </div>
           )}
         </DialogContent>
       </Dialog>
