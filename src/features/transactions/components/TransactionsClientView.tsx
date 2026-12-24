@@ -2,8 +2,10 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   PlusCircle,
   Search,
@@ -12,6 +14,7 @@ import {
   Wallet,
   Pencil,
   Trash2,
+  Eye,
   AlertCircle,
   CheckCircle2,
   Filter,
@@ -50,6 +53,7 @@ import {
   TransactionForm,
   type TransactionCreatedResult,
 } from "@/features/transactions/components/TransactionForm";
+import { TransactionDetailsDialog } from "@/features/transactions/components/TransactionDetailsDialog";
 import { SmsTransactionModal } from "@/features/transactions/components/SmsTransactionModal";
 import { CategoryMultiSelect } from "@/features/transactions/components/CategoryMultiSelect";
 import { AccountMultiSelect } from "@/features/transactions/components/AccountMultiSelect";
@@ -132,6 +136,7 @@ export function TransactionsClientView({
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSmsModalOpen, setIsSmsModalOpen] = useState(false);
   const [transactions, setTransactions] = useState<TransactionRow[]>(initialTransactions ?? []);
+  const [viewingTransaction, setViewingTransaction] = useState<TransactionRow | null>(null);
   const [editingTransaction, setEditingTransaction] = useState<TransactionRow | null>(null);
   const [deletingTransaction, setDeletingTransaction] = useState<TransactionRow | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -145,9 +150,10 @@ export function TransactionsClientView({
   // Estados de filtros
   const [searchInput, setSearchInput] = useState("");
   const [searchTags, setSearchTags] = useState<string[]>([]);
-  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense">("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "income" | "expense" | "transfer">("all");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [selectedCategoryNames, setSelectedCategoryNames] = useState<string[]>([]);
+  const [categoryMatchMode, setCategoryMatchMode] = useState<"any" | "all">("any");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
@@ -190,9 +196,9 @@ export function TransactionsClientView({
   };
 
   // Cambio reactivo de filtro de tipo en barra de filtros (sincronizado con categoryViewTab)
-  const handleTypeFilterChange = (type: "all" | "income" | "expense") => {
+  const handleTypeFilterChange = (type: "all" | "income" | "expense" | "transfer") => {
     setTypeFilter(type);
-    setCategoryViewTab(type);
+    setCategoryViewTab(type === "transfer" ? "all" : type);
   };
 
   // Manejador para clic en tarjeta de gastos de una categoría en "Totales por Categoría"
@@ -328,13 +334,28 @@ export function TransactionsClientView({
         return false;
       }
 
-      // Filtro por categoría (unificado por nombre base y multi-select)
+      // Filtro por categoría (multi-categoría y multi-select con modo Cualquiera / Todas)
+      const txCats =
+        tx.categories && tx.categories.length > 0
+          ? tx.categories
+          : tx.category_ids && tx.category_ids.length > 0
+            ? tx.category_ids
+                .map((cid) => categoriesMap.get(cid))
+                .filter((c): c is CategoryRow => Boolean(c))
+            : categoriesMap.get(tx.category_id)
+              ? [categoriesMap.get(tx.category_id)!]
+              : [];
+
       if (selectedCategoryNames.length > 0) {
-        const cat = categoriesMap.get(tx.category_id);
-        const catName = cat?.name.trim().toLowerCase() || "";
-        const matches = selectedCategoryNames.some(
-          (name) => name.trim().toLowerCase() === catName
-        );
+        const txCatNamesLower = txCats.map((c) => c.name.trim().toLowerCase());
+        const matches =
+          categoryMatchMode === "all"
+            ? selectedCategoryNames.every((name) =>
+                txCatNamesLower.includes(name.trim().toLowerCase())
+              )
+            : selectedCategoryNames.some((name) =>
+                txCatNamesLower.includes(name.trim().toLowerCase())
+              );
         if (!matches) {
           return false;
         }
@@ -348,9 +369,9 @@ export function TransactionsClientView({
         return false;
       }
 
-      // Filtro por palabras clave de búsqueda (descripción, notas, categoría o cuenta) - Lógica OR
+      // Filtro por palabras clave de búsqueda (descripción, notas, categorías o cuenta) - Lógica OR
       if (activeKeywords.length > 0) {
-        const catName = categoriesMap.get(tx.category_id)?.name || "";
+        const catName = txCats.map((c) => c.name).join(" ");
         const accName = accountsMap.get(tx.account_id)?.name || "";
         const matches = matchesSearchKeywords(tx, catName, accName, activeKeywords);
         if (!matches) {
@@ -364,6 +385,7 @@ export function TransactionsClientView({
     transactions,
     selectedAccountIds,
     selectedCategoryNames,
+    categoryMatchMode,
     startDate,
     endDate,
     searchInput,
@@ -384,8 +406,17 @@ export function TransactionsClientView({
   let overallIncome = "0.00";
   let overallExpense = "0.00";
   for (const tx of transactions) {
+    if (tx.is_reimbursement) continue;
     const amtStr = roundMoney(tx.amount);
-    if (tx.transaction_type === "income") {
+    if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+      const gmfStr =
+        tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+          ? roundMoney(tx.four_per_thousand_amount)
+          : "0.00";
+      if (parseFloat(gmfStr) > 0) {
+        overallExpense = addMoney(overallExpense, gmfStr);
+      }
+    } else if (tx.transaction_type === "income") {
       overallIncome = addMoney(overallIncome, amtStr);
     } else {
       overallExpense = addMoney(overallExpense, amtStr);
@@ -416,6 +447,7 @@ export function TransactionsClientView({
     const incomeMap = new Map<string, CategoryAccumulator>();
 
     for (const tx of categoryBaseTransactions) {
+      if (tx.is_reimbursement) continue;
       const amtStr = roundMoney(tx.amount);
       const cat = categoriesMap.get(tx.category_id);
       const catId = tx.category_id || "uncategorized";
@@ -423,7 +455,15 @@ export function TransactionsClientView({
       const catIcon = cat?.icon || null;
       const mapKey = catName.trim().toLowerCase();
 
-      if (tx.transaction_type === "income") {
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        const gmfStr =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? roundMoney(tx.four_per_thousand_amount)
+            : "0.00";
+        if (parseFloat(gmfStr) > 0) {
+          fExpense = addMoney(fExpense, gmfStr);
+        }
+      } else if (tx.transaction_type === "income") {
         fIncome = addMoney(fIncome, amtStr);
         const prev = incomeMap.get(mapKey) || {
           id: catId,
@@ -718,7 +758,7 @@ export function TransactionsClientView({
       </div>
 
       {/* Barra de Filtros Multicriterio */}
-      <div className="surface-card p-5 rounded-2xl space-y-4 relative z-30 hover:transform-none">
+      <div className="surface-card p-5 rounded-2xl space-y-4 relative z-30 hover:transform-none min-w-0 max-w-full">
         <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-white/[0.06]">
           <div className="flex items-center gap-2 text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
             <Filter className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
@@ -882,44 +922,58 @@ export function TransactionsClientView({
         )}
 
         {/* Fila 3: Pestañas de Tipo */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex items-center gap-2">
-            <Button
-              variant={typeFilter === "all" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => handleTypeFilterChange("all")}
-              className={
-                typeFilter === "all"
-                  ? "bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs shadow-[0_0_12px_rgba(217,119,6,0.25)]"
-                  : "text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-              }
-            >
-              Todos ({transactions.length})
-            </Button>
-            <Button
-              variant={typeFilter === "income" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => handleTypeFilterChange("income")}
-              className={
-                typeFilter === "income"
-                  ? "bg-[#10B981] text-white hover:bg-emerald-600 rounded-xl text-xs shadow-[0_0_12px_rgba(16,185,129,0.25)]"
-                  : "text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-              }
-            >
-              Ingresos ({transactions.filter((t) => t.transaction_type === "income").length})
-            </Button>
-            <Button
-              variant={typeFilter === "expense" ? "default" : "ghost"}
-              size="sm"
-              onClick={() => handleTypeFilterChange("expense")}
-              className={
-                typeFilter === "expense"
-                  ? "bg-[#F43F5E] text-white hover:bg-rose-600 rounded-xl text-xs shadow-[0_0_12px_rgba(244,63,94,0.25)]"
-                  : "text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
-              }
-            >
-              Gastos ({transactions.filter((t) => t.transaction_type === "expense").length})
-            </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 min-w-0">
+          <div className="w-full max-w-full overflow-x-auto pb-1">
+            <div className="flex items-center gap-2 w-max min-w-full">
+              <Button
+                variant={typeFilter === "all" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => handleTypeFilterChange("all")}
+                className={
+                  typeFilter === "all"
+                    ? "shrink-0 whitespace-nowrap bg-amber-600 text-white hover:bg-amber-700 dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs shadow-[0_0_12px_rgba(217,119,6,0.25)]"
+                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+                }
+              >
+                Todos ({transactions.length})
+              </Button>
+              <Button
+                variant={typeFilter === "income" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => handleTypeFilterChange("income")}
+                className={
+                  typeFilter === "income"
+                    ? "shrink-0 whitespace-nowrap bg-[#10B981] text-white hover:bg-emerald-600 rounded-xl text-xs shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+                }
+              >
+                Ingresos ({transactions.filter((t) => t.transaction_type === "income").length})
+              </Button>
+              <Button
+                variant={typeFilter === "expense" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => handleTypeFilterChange("expense")}
+                className={
+                  typeFilter === "expense"
+                    ? "shrink-0 whitespace-nowrap bg-[#F43F5E] text-white hover:bg-rose-600 rounded-xl text-xs shadow-[0_0_12px_rgba(244,63,94,0.25)]"
+                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+                }
+              >
+                Gastos ({transactions.filter((t) => t.transaction_type === "expense").length})
+              </Button>
+              <Button
+                variant={typeFilter === "transfer" ? "default" : "ghost"}
+                size="sm"
+                onClick={() => handleTypeFilterChange("transfer")}
+                className={
+                  typeFilter === "transfer"
+                    ? "shrink-0 whitespace-nowrap bg-sky-600 text-white hover:bg-sky-700 rounded-xl text-xs shadow-[0_0_12px_rgba(2,132,199,0.25)]"
+                    : "shrink-0 whitespace-nowrap text-slate-600 hover:text-slate-900 dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05] rounded-xl text-xs"
+                }
+              >
+                Transferencias ({transactions.filter((t) => t.transaction_type === "transfer").length})
+              </Button>
+            </div>
           </div>
 
           {/* Badges de Palabras clave de Búsqueda (Multi-Tag OR) */}
@@ -1028,13 +1082,28 @@ export function TransactionsClientView({
                 </span>
               ))}
               {selectedCategoryNames.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategoryNames([])}
-                  className="text-xs text-rose-500 hover:text-rose-600 font-semibold hover:underline px-1 py-0.5"
-                >
-                  Limpiar todas
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCategoryMatchMode((prev) => (prev === "any" ? "all" : "any"))
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.1] text-[11px] font-semibold text-slate-700 dark:text-[#CBD5E1] hover:border-amber-500/40 transition-colors"
+                    title="Cambiar modo de coincidencia entre categorías"
+                  >
+                    <span>Modo:</span>
+                    <span className="text-amber-700 dark:text-[#D4AF37]">
+                      {categoryMatchMode === "all" ? "Todas (Y)" : "Cualquiera (O)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryNames([])}
+                    className="text-xs text-rose-500 hover:text-rose-600 font-semibold hover:underline px-1 py-0.5"
+                  >
+                    Limpiar todas
+                  </button>
+                </>
               )}
             </div>
           )}
@@ -1044,19 +1113,19 @@ export function TransactionsClientView({
       {/* ------------------------------------------------------------------ */}
       {/* SECCIÓN DINÁMICA: TOTALES AGRUPADOS POR CATEGORÍA EN TIEMPO REAL   */}
       {/* ------------------------------------------------------------------ */}
-      <div className="surface-card p-5 rounded-2xl border border-slate-200 dark:border-white/[0.08] space-y-4 relative z-10">
+      <div className="surface-card p-5 rounded-2xl border border-slate-200 dark:border-white/[0.08] space-y-4 relative z-10 min-w-0 max-w-full">
         {/* Cabecera de la sección de categorías */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/[0.06]">
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-white/[0.06] min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-[#D4AF37] flex-shrink-0">
               <PieChart className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <h3 className="text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
                   Totales por Categoría
                 </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] border border-amber-500/25">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] border border-amber-500/25 shrink-0">
                   Filtros Activos
                 </span>
               </div>
@@ -1066,13 +1135,13 @@ export function TransactionsClientView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex items-center gap-2 max-w-full self-start sm:self-auto min-w-0">
             {/* Selector de vista interna de categorías */}
-            <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.08] text-xs">
+            <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-[#0B0F19] border border-slate-200 dark:border-white/[0.08] text-xs max-w-full overflow-x-auto">
               <button
                 type="button"
                 onClick={() => handleCategoryViewTabChange("all")}
-                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all shrink-0 whitespace-nowrap ${
                   categoryViewTab === "all"
                     ? "bg-white dark:bg-[#131B2E] text-slate-900 dark:text-[#F8FAFC] shadow-sm font-bold"
                     : "text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]"
@@ -1083,7 +1152,7 @@ export function TransactionsClientView({
               <button
                 type="button"
                 onClick={() => handleCategoryViewTabChange("expense")}
-                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all shrink-0 whitespace-nowrap ${
                   categoryViewTab === "expense"
                     ? "bg-[#F43F5E]/15 text-[#F43F5E] shadow-sm font-bold"
                     : "text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]"
@@ -1094,7 +1163,7 @@ export function TransactionsClientView({
               <button
                 type="button"
                 onClick={() => handleCategoryViewTabChange("income")}
-                className={`px-2.5 py-1 rounded-lg font-medium transition-all ${
+                className={`px-2.5 py-1 rounded-lg font-medium transition-all shrink-0 whitespace-nowrap ${
                   categoryViewTab === "income"
                     ? "bg-[#10B981]/15 text-[#10B981] shadow-sm font-bold"
                     : "text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F8FAFC]"
@@ -1144,7 +1213,7 @@ export function TransactionsClientView({
               >
                 {/* Panel de Gastos por Categoría */}
                 {(categoryViewTab === "all" || categoryViewTab === "expense") && (
-                  <div className="space-y-3">
+                  <div className="space-y-3 min-w-0">
                     <div className="flex items-center justify-between pb-1">
                       <div className="flex items-center gap-2">
                         <span className="w-2.5 h-2.5 rounded-full bg-[#F43F5E]" />
@@ -1395,35 +1464,82 @@ export function TransactionsClientView({
           <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
             {filteredTransactions.map((tx) => {
               const isIncome = tx.transaction_type === "income";
+              const isTransfer = tx.transaction_type === "transfer";
               const account = accountsMap.get(tx.account_id);
+              const destinationAccount = tx.destination_account_id
+                ? accountsMap.get(tx.destination_account_id)
+                : undefined;
               const category = categoriesMap.get(tx.category_id);
+              const txCategoriesList =
+                tx.categories && tx.categories.length > 0
+                  ? tx.categories
+                  : tx.category_ids && tx.category_ids.length > 0
+                    ? tx.category_ids
+                        .map((cid) => categoriesMap.get(cid))
+                        .filter((c): c is CategoryRow => Boolean(c))
+                    : category
+                      ? [category]
+                      : [];
+              const visibleCategories = txCategoriesList.slice(0, 2);
+              const hiddenCategoriesCount = Math.max(0, txCategoriesList.length - visibleCategories.length);
               const isCredit = account?.account_type === "credit_card";
 
               return (
                 <div
                   key={tx.id}
-                  className="p-4 sm:p-5 flex items-center justify-between gap-4 hover:bg-slate-50/60 dark:hover:bg-white/[0.03] transition-colors"
+                  className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 hover:bg-slate-50/60 dark:hover:bg-white/[0.03] transition-colors"
                 >
-                  <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
                     <div
                       className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${
                         isIncome
                           ? "bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25"
-                          : "bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/25"
+                          : isTransfer
+                            ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/25"
+                            : "bg-[#F43F5E]/15 text-[#F43F5E] border border-[#F43F5E]/25"
                       }`}
                     >
                       {isIncome ? (
                         <ArrowDownRight className="w-5 h-5" />
+                      ) : isTransfer ? (
+                        <ArrowLeftRight className="w-5 h-5" />
                       ) : (
                         <ArrowUpRight className="w-5 h-5" />
                       )}
                     </div>
 
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] truncate">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-sm sm:text-base font-heading font-bold text-slate-900 dark:text-[#F8FAFC] break-words sm:truncate">
                           {tx.description}
                         </h4>
+                        {isTransfer && (
+                          <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/25 text-sky-700 dark:text-sky-300 text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
+                            TRANSFERENCIA
+                          </span>
+                        )}
+                        {tx.is_reimbursement && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-500/25 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
+                            REEMBOLSABLE
+                          </span>
+                        )}
+                        {/^(Pago Mínimo|Pago Total del Mes|Pago Deuda Total|Abono Personalizado|Abono a tarjeta|Pago extracto)/i.test(
+                          tx.description
+                        ) && (
+                          <Link
+                            href="/credit-cards"
+                            title="Ver extracto y trazabilidad en Tarjetas de Crédito"
+                            className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/25 text-emerald-700 dark:text-[#10B981] text-[10px] font-bold tracking-wide uppercase flex-shrink-0 hover:bg-emerald-500/25 transition-colors"
+                          >
+                            {/^Pago mínimo/i.test(tx.description)
+                              ? "Pago Mínimo TC"
+                              : /^Pago deuda total/i.test(tx.description)
+                                ? "Deuda Total TC"
+                                : /^Abono/i.test(tx.description)
+                                  ? "Abono TC"
+                                  : "Pago Tarjeta"}
+                          </Link>
+                        )}
                         {tx.is_installment && tx.installment_count > 1 && (
                           <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/25 text-amber-700 dark:text-[#D4AF37] text-[10px] font-bold tracking-wide uppercase flex-shrink-0">
                             {tx.installment_count} cuotas
@@ -1436,31 +1552,67 @@ export function TransactionsClientView({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-0.5 sm:gap-2 text-xs text-slate-500 dark:text-[#94A3B8] mt-1 sm:mt-0.5">
                         <span>{tx.transaction_date}</span>
-                        <span>•</span>
-                        <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
-                          {category?.name || "Sin categoría"}
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8]">
-                          {isCredit ? <CreditCard className="w-3 h-3" /> : <Wallet className="w-3 h-3" />}
-                          <span>{account?.name || "Cuenta desconocida"}</span>
-                        </span>
+                        <span className="hidden sm:inline">•</span>
+                        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+                          {visibleCategories.length > 0 ? (
+                            <>
+                              {visibleCategories.map((cat, idx) => (
+                                <span
+                                  key={`${tx.id}-${cat.id}`}
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium max-w-full break-words ${
+                                    idx === 0 && txCategoriesList.length > 1
+                                      ? "bg-amber-500/10 text-amber-800 dark:text-[#D4AF37] border border-amber-500/25"
+                                      : "bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-[#E2E8F0] border border-slate-200/70 dark:border-white/[0.08]"
+                                  }`}
+                                >
+                                  {cat.name}
+                                </span>
+                              ))}
+                              {hiddenCategoriesCount > 0 && (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-white/[0.12] text-slate-700 dark:text-[#CBD5E1]">
+                                  +{hiddenCategoriesCount}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-700 dark:text-[#F8FAFC] font-medium">
+                              Sin categoría
+                            </span>
+                          )}
+                          <span>•</span>
+                          <span className="flex items-center gap-1 text-slate-500 dark:text-[#94A3B8] min-w-0 break-words">
+                            {isTransfer ? (
+                              <ArrowLeftRight className="w-3 h-3 text-sky-600 dark:text-sky-400 flex-shrink-0" />
+                            ) : isCredit ? (
+                              <CreditCard className="w-3 h-3 flex-shrink-0" />
+                            ) : (
+                              <Wallet className="w-3 h-3 flex-shrink-0" />
+                            )}
+                            <span>
+                              {isTransfer
+                                ? `${account?.name || "Origen"} → ${destinationAccount?.name || "Destino"}`
+                                : account?.name || "Cuenta desconocida"}
+                            </span>
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 flex-shrink-0">
-                    <div className="text-right">
+                  <div className="flex items-center justify-between sm:justify-end gap-3 pt-2.5 sm:pt-0 border-t border-slate-100 dark:border-white/[0.06] sm:border-t-0 flex-shrink-0">
+                    <div className="text-left sm:text-right">
                       <div
                         className={`text-base sm:text-lg font-heading font-extrabold tracking-tight ${
                           isIncome
                             ? "text-[#10B981]"
-                            : "text-slate-900 dark:text-[#F8FAFC]"
+                            : isTransfer
+                              ? "text-sky-600 dark:text-sky-400"
+                              : "text-slate-900 dark:text-[#F8FAFC]"
                         }`}
                       >
-                        {isIncome ? "+" : "-"}
+                        {isIncome ? "+" : isTransfer ? "" : "-"}
                         {formatMoneyCOP(tx.amount)}
                       </div>
                       {tx.is_four_per_thousand_applied && tx.four_per_thousand_amount ? (
@@ -1471,10 +1623,27 @@ export function TransactionsClientView({
                         <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
                           Diferido mensual
                         </span>
+                      ) : /^(Pago mínimo|Pago total del mes|Pago deuda total|Abono a tarjeta|Pago extracto)/i.test(
+                          tx.description
+                        ) && tx.notes ? (
+                        <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block truncate max-w-[200px] sm:max-w-[220px]">
+                          {tx.notes}
+                        </span>
                       ) : null}
                     </div>
 
-                    <div className="flex items-center gap-1 border-l border-slate-200 dark:border-white/[0.08] pl-2 sm:pl-3">
+                    <div className="flex items-center gap-1 sm:border-l border-slate-200 dark:border-white/[0.08] sm:pl-3">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setViewingTransaction(tx)}
+                        title="Ver detalle de transacción"
+                        className="h-8 w-8 p-0 text-amber-600 hover:text-amber-700 dark:text-[#D4AF37] dark:hover:text-amber-300 hover:bg-amber-500/10 rounded-lg"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span className="sr-only">Ver detalle</span>
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -1505,6 +1674,32 @@ export function TransactionsClientView({
           </div>
         </div>
       )}
+
+      {/* Modal Flotante de Detalles (Solo Lectura) */}
+      <TransactionDetailsDialog
+        transaction={viewingTransaction}
+        account={viewingTransaction ? accountsMap.get(viewingTransaction.account_id) : undefined}
+        destinationAccount={
+          viewingTransaction?.destination_account_id
+            ? accountsMap.get(viewingTransaction.destination_account_id)
+            : undefined
+        }
+        category={viewingTransaction ? categoriesMap.get(viewingTransaction.category_id) : undefined}
+        categories={
+          viewingTransaction
+            ? viewingTransaction.categories && viewingTransaction.categories.length > 0
+              ? viewingTransaction.categories
+              : viewingTransaction.category_ids && viewingTransaction.category_ids.length > 0
+                ? viewingTransaction.category_ids
+                    .map((cid) => categoriesMap.get(cid))
+                    .filter((c): c is CategoryRow => Boolean(c))
+                : categoriesMap.get(viewingTransaction.category_id)
+                  ? [categoriesMap.get(viewingTransaction.category_id)!]
+                  : []
+            : undefined
+        }
+        onClose={() => setViewingTransaction(null)}
+      />
 
       {/* Modal de Edición de Transacción */}
       <Dialog

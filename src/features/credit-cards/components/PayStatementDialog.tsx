@@ -13,6 +13,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
+import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
+import {
+  copDecimalStringToCanonical,
+  normalizeCopInitialValue,
+} from "@/lib/finance/cop-input";
 import {
   Select,
   SelectContent,
@@ -91,12 +96,14 @@ export function PayStatementDialog({
     });
   }, [totalAmount, totalCardDebt, managementFeeAmount, managementFeeType, hasUsageInPeriod]);
 
-  // Modalidad seleccionada: "minimum" | "full" | "custom"
+  // Modalidad seleccionada: "minimum" | "statement_total" | "full_debt" | "custom_payment"
   const [paymentType, setPaymentType] = useState<StatementPaymentType>("minimum");
   const [selectedAccountId, setSelectedAccountId] = useState<string>(
     eligibleAccounts[0]?.id || ""
   );
-  const [customAmountInput, setCustomAmountInput] = useState<string>(options.minimumPayment);
+  const [customAmountInput, setCustomAmountInput] = useState<string>(
+    normalizeCopInitialValue(options.minimumPayment, { allowDecimals: true })
+  );
   const [paymentDate, setPaymentDate] = useState<string>(() => {
     const now = new Date();
     return formatCivilDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
@@ -110,11 +117,19 @@ export function PayStatementDialog({
   // Inicializar o ajustar montos según la modalidad elegida
   useEffect(() => {
     if (paymentType === "minimum") {
-      setCustomAmountInput(options.minimumPayment);
-    } else if (paymentType === "full") {
-      setCustomAmountInput(options.fullPayment);
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.minimumPayment, { allowDecimals: true })
+      );
+    } else if (paymentType === "statement_total" || paymentType === "full") {
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.statementTotalPayment, { allowDecimals: true })
+      );
+    } else if (paymentType === "full_debt") {
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.fullDebtPayment, { allowDecimals: true })
+      );
     }
-  }, [paymentType, options.minimumPayment, options.fullPayment]);
+  }, [paymentType, options.minimumPayment, options.statementTotalPayment, options.fullDebtPayment]);
 
   // Si cambia la lista de cuentas disponibles, seleccionar la primera
   useEffect(() => {
@@ -126,9 +141,19 @@ export function PayStatementDialog({
   // Monto efectivo a pagar según modalidad
   const effectiveAmountStr = useMemo(() => {
     if (paymentType === "minimum") return options.minimumPayment;
-    if (paymentType === "full") return options.fullPayment;
-    return roundMoney(customAmountInput || "0");
-  }, [paymentType, options.minimumPayment, options.fullPayment, customAmountInput]);
+    if (paymentType === "statement_total" || paymentType === "full") {
+      return options.statementTotalPayment;
+    }
+    if (paymentType === "full_debt") return options.fullDebtPayment;
+    const canonical = copDecimalStringToCanonical(customAmountInput || "0") || "0.00";
+    return roundMoney(canonical);
+  }, [
+    paymentType,
+    options.minimumPayment,
+    options.statementTotalPayment,
+    options.fullDebtPayment,
+    customAmountInput,
+  ]);
 
   const effectiveAmountNum = parseFloat(effectiveAmountStr) || 0;
 
@@ -150,7 +175,7 @@ export function PayStatementDialog({
 
   // Validación de tope máximo de deuda
   const isCustomExceedingDebt = useMemo(() => {
-    if (paymentType !== "custom") return false;
+    if (paymentType !== "custom_payment" && paymentType !== "custom") return false;
     return compareMoney(effectiveAmountStr, options.maxAllowedPayment) > 0;
   }, [paymentType, effectiveAmountStr, options.maxAllowedPayment]);
 
@@ -168,9 +193,10 @@ export function PayStatementDialog({
       return;
     }
 
-    if (paymentType === "custom") {
+    if (paymentType === "custom_payment" || paymentType === "custom") {
+      const canonicalCustom = copDecimalStringToCanonical(customAmountInput || "0") || "0.00";
       const customValidation = validateCustomPaymentAmount(
-        customAmountInput,
+        canonicalCustom,
         options.maxAllowedPayment
       );
       if (!customValidation.isValid) {
@@ -256,7 +282,7 @@ export function PayStatementDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)] rounded-2xl text-slate-900 dark:text-[#F8FAFC]">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)] rounded-2xl text-slate-900 dark:text-[#F8FAFC]">
         <DialogHeader>
           <div className="flex items-center gap-2 text-amber-600 dark:text-[#D4AF37]">
             <CreditCard className="w-5 h-5" />
@@ -306,31 +332,55 @@ export function PayStatementDialog({
             )}
 
             {/* Resumen del Extracto y Deuda */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
-                  Extracto {statementMonth}
-                </p>
-                <p className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
-                  {creditCardName}
-                </p>
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200 dark:border-white/[0.08] space-y-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
+                    Extracto {statementMonth}
+                  </p>
+                  <p className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    {creditCardName}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
+                    Deuda Total
+                  </p>
+                  <p className="text-base font-heading font-extrabold text-amber-600 dark:text-[#D4AF37]">
+                    {formatMoneyCOP(options.maxAllowedPayment)}
+                  </p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] uppercase tracking-wider">
-                  Deuda Total
-                </p>
-                <p className="text-base font-heading font-extrabold text-amber-600 dark:text-[#D4AF37]">
-                  {formatMoneyCOP(options.maxAllowedPayment)}
-                </p>
+              <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-[#94A3B8]">
+                <span>
+                  Compras / cuotas:{" "}
+                  <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                    {formatMoneyCOP(roundMoney(totalAmount))}
+                  </strong>
+                </span>
+                <span>
+                  Cuota de manejo:{" "}
+                  <strong
+                    className={
+                      options.managementFeeIncluded
+                        ? "text-amber-700 dark:text-[#D4AF37]"
+                        : "text-emerald-700 dark:text-emerald-400"
+                    }
+                  >
+                    {options.managementFeeIncluded
+                      ? `+${formatMoneyCOP(options.managementFeeApplied)}`
+                      : "$0 (Exenta)"}
+                  </strong>
+                </span>
               </div>
             </div>
 
-            {/* Selector de Modalidad de Pago: Mínimo / Total / Personalizado */}
+            {/* Selector de Modalidad de Pago: Mínimo / Total del Mes / Deuda Total / Abono Personalizado */}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC]">
                 Modalidad de Pago
               </Label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {/* Opción Pago Mínimo */}
                 <button
                   type="button"
@@ -347,59 +397,84 @@ export function PayStatementDialog({
                   <span className="text-xs font-heading font-bold block mt-1 truncate">
                     {formatMoneyCOP(options.minimumPayment)}
                   </span>
-                  {options.managementFeeIncluded && (
+                  {options.managementFeeIncluded ? (
                     <span className="text-[9px] text-amber-600 dark:text-[#D4AF37] block mt-0.5 truncate">
-                      +{formatMoneyCOP(options.managementFeeApplied)} cuota
+                      +{formatMoneyCOP(options.managementFeeApplied)} cuota manejo
+                    </span>
+                  ) : (
+                    <span className="text-[9px] text-slate-500 dark:text-[#94A3B8] block mt-0.5">
+                      Cuotas del mes
                     </span>
                   )}
                 </button>
 
-                {/* Opción Pago Total */}
+                {/* Opción Total del Mes */}
                 <button
                   type="button"
-                  onClick={() => setPaymentType("full")}
+                  onClick={() => setPaymentType("statement_total")}
                   className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                    paymentType === "full"
+                    paymentType === "statement_total" || paymentType === "full"
                       ? "border-amber-500 bg-amber-500/10 text-amber-700 dark:text-[#D4AF37] ring-1 ring-amber-500/50"
                       : "border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#0B0F19]/40 text-slate-700 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
                   }`}
                 >
                   <span className="text-[10px] font-semibold uppercase tracking-wider block">
-                    Pago Total
+                    Total del Mes
                   </span>
                   <span className="text-xs font-heading font-bold block mt-1 truncate">
-                    {formatMoneyCOP(options.fullPayment)}
+                    {formatMoneyCOP(options.statementTotalPayment)}
                   </span>
                   <span className="text-[9px] text-slate-500 dark:text-[#94A3B8] block mt-0.5">
-                    Deuda total
+                    1 cuota + diferidas
                   </span>
                 </button>
 
-                {/* Opción Personalizado */}
+                {/* Opción Deuda Total */}
                 <button
                   type="button"
-                  onClick={() => setPaymentType("custom")}
+                  onClick={() => setPaymentType("full_debt")}
                   className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
-                    paymentType === "custom"
+                    paymentType === "full_debt"
                       ? "border-amber-500 bg-amber-500/10 text-amber-700 dark:text-[#D4AF37] ring-1 ring-amber-500/50"
                       : "border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#0B0F19]/40 text-slate-700 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
                   }`}
                 >
                   <span className="text-[10px] font-semibold uppercase tracking-wider block">
-                    Otro Valor
+                    Deuda Total
                   </span>
                   <span className="text-xs font-heading font-bold block mt-1 truncate">
-                    Personalizado
+                    {formatMoneyCOP(options.fullDebtPayment)}
                   </span>
                   <span className="text-[9px] text-slate-500 dark:text-[#94A3B8] block mt-0.5">
-                    Hasta total
+                    Saldo total tarjeta
+                  </span>
+                </button>
+
+                {/* Opción Abono Personalizado */}
+                <button
+                  type="button"
+                  onClick={() => setPaymentType("custom_payment")}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                    paymentType === "custom_payment" || paymentType === "custom"
+                      ? "border-amber-500 bg-amber-500/10 text-amber-700 dark:text-[#D4AF37] ring-1 ring-amber-500/50"
+                      : "border-slate-200 dark:border-white/[0.08] bg-slate-50/50 dark:bg-[#0B0F19]/40 text-slate-700 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <span className="text-[10px] font-semibold uppercase tracking-wider block">
+                    Abono Personalizado
+                  </span>
+                  <span className="text-xs font-heading font-bold block mt-1 truncate">
+                    Otro Valor
+                  </span>
+                  <span className="text-[9px] text-slate-500 dark:text-[#94A3B8] block mt-0.5">
+                    Máx: {formatMoneyCOP(options.maxAllowedPayment)}
                   </span>
                 </button>
               </div>
             </div>
 
             {/* Input para Monto Personalizado */}
-            {paymentType === "custom" && (
+            {(paymentType === "custom_payment" || paymentType === "custom") && (
               <div className="space-y-1.5 p-3 rounded-xl bg-amber-500/[0.06] border border-amber-500/20">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="custom_amount" className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC]">
@@ -409,16 +484,15 @@ export function PayStatementDialog({
                     Máx: {formatMoneyCOP(options.maxAllowedPayment)}
                   </span>
                 </div>
-                <Input
+                <CopCurrencyInput
                   id="custom_amount"
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  max={Number(options.maxAllowedPayment)}
+                  name="custom_amount"
                   value={customAmountInput}
-                  onChange={(e) => setCustomAmountInput(e.target.value)}
-                  placeholder="0.00"
-                  className="text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl"
+                  onValueChange={setCustomAmountInput}
+                  min={0}
+                  max={Number(options.maxAllowedPayment || 0)}
+                  placeholder="0"
+                  allowDecimals
                   required
                 />
                 {isCustomExceedingDebt && (
@@ -436,18 +510,29 @@ export function PayStatementDialog({
                 <Label htmlFor="payment_account" className="text-xs font-semibold text-slate-900 dark:text-[#F8FAFC]">
                   Cuenta de origen (Ahorros / Efectivo)
                 </Label>
-                {selectedAccount && (
-                  <span className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8]">
-                    Disponible:{" "}
-                    <strong
-                      className={
-                        hasInsufficientFunds
-                          ? "text-[#F43F5E]"
-                          : "text-slate-900 dark:text-[#F8FAFC]"
-                      }
-                    >
-                      {formatMoneyCOP(selectedAccount.current_balance)}
-                    </strong>
+                {eligibleAccounts.length === 0 ? (
+                  <span className="text-[11px] font-semibold text-[#F43F5E]">
+                    Sin cuentas disponibles
+                  </span>
+                ) : selectedAccount && (
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-[#94A3B8] flex items-center gap-1.5">
+                    {selectedAccount.has_four_per_thousand && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-[9px] font-bold">
+                        Cobra 4x1000
+                      </span>
+                    )}
+                    <span>
+                      Disponible:{" "}
+                      <strong
+                        className={
+                          hasInsufficientFunds
+                            ? "text-[#F43F5E]"
+                            : "text-slate-900 dark:text-[#F8FAFC]"
+                        }
+                      >
+                        {formatMoneyCOP(selectedAccount.current_balance)}
+                      </strong>
+                    </span>
                   </span>
                 )}
               </div>
@@ -455,14 +540,15 @@ export function PayStatementDialog({
                 value={selectedAccountId}
                 onValueChange={(val) => setSelectedAccountId(val)}
               >
-                <SelectTrigger id="payment_account" className="w-full text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl">
+                <SelectTrigger id="payment_account" className="w-full text-base md:text-xs bg-white dark:bg-[#0B0F19] border-slate-300 dark:border-white/[0.1] text-slate-900 dark:text-[#F8FAFC] rounded-xl">
                   <SelectValue placeholder="Selecciona una cuenta de débito" />
                 </SelectTrigger>
                 <SelectContent className="bg-white dark:bg-[#131B2E] border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC]">
                   {eligibleAccounts.map((acc) => (
                     <SelectItem key={acc.id} value={acc.id} className="text-xs text-slate-900 dark:text-[#F8FAFC] hover:bg-slate-100 dark:hover:bg-white/[0.05]">
                       {acc.name} ({acc.account_type === "bank" ? "Banco" : "Efectivo"} · Saldo:{" "}
-                      {formatMoneyCOP(roundMoney(acc.current_balance))})
+                      {formatMoneyCOP(roundMoney(acc.current_balance))}
+                      {acc.has_four_per_thousand ? " · 4x1000" : ""})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -570,7 +656,13 @@ export function PayStatementDialog({
               <Button
                 type="submit"
                 size="sm"
-                disabled={isSubmitting || hasInsufficientFunds || isCustomExceedingDebt}
+                disabled={
+                  isSubmitting ||
+                  !selectedAccountId ||
+                  effectiveAmountNum <= 0 ||
+                  hasInsufficientFunds ||
+                  isCustomExceedingDebt
+                }
                 className="text-xs bg-amber-600 hover:bg-amber-700 text-white dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold flex items-center gap-1.5 rounded-xl shadow-[0_0_15px_rgba(217,119,6,0.3)] dark:shadow-[0_0_15px_rgba(212,175,55,0.3)] transition-all"
               >
                 {isSubmitting ? (

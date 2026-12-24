@@ -124,11 +124,12 @@
     -webkit-touch-callout: default !important;
   }
 
-  /* Prevenir zoom automático forzado en iOS Safari al enfocar inputs o selects con texto < 16px */
+  /* Prevenir zoom automático forzado en iOS/Android al enfocar inputs, selects o textareas (< 16px) */
   @media screen and (max-width: 768px) {
     input,
     select,
-    textarea {
+    textarea,
+    [role="combobox"] {
       font-size: 16px !important;
     }
   }
@@ -240,6 +241,39 @@ html.dark .surface-card {
 html.dark .surface-card:hover {
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow: none;
+}
+
+/* Animación exclusiva móvil (rápida y no bloqueante) para el modal de detalles de transacción */
+@keyframes txDetailsDropIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% - 18px), 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+}
+
+@keyframes txDetailsDropOut {
+  from {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-50%, calc(-50% + 18px), 0) scale(0.98);
+  }
+}
+
+@media (max-width: 767px) {
+  .tx-details-dialog-mobile[data-state="open"] {
+    animation: txDetailsDropIn 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  }
+
+  .tx-details-dialog-mobile[data-state="closed"] {
+    animation: txDetailsDropOut 130ms ease-in forwards !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

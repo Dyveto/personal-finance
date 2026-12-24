@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/server";
 import {
   CreateAccountSchema,
@@ -137,6 +138,10 @@ export async function createAccount(
         validatedData.account_type === "credit_card" ? (validatedData.management_fee ?? 0) : null,
       management_fee_type:
         validatedData.account_type === "credit_card" ? (validatedData.management_fee_type ?? "exempt") : null,
+      interest_mode:
+        validatedData.account_type === "credit_card" ? (validatedData.interest_mode ?? "none") : null,
+      declared_interest_rate:
+        validatedData.account_type === "credit_card" ? (validatedData.declared_interest_rate ?? null) : null,
       has_four_per_thousand:
         validatedData.account_type === "bank" && "has_four_per_thousand" in validatedData
           ? Boolean(validatedData.has_four_per_thousand)
@@ -250,12 +255,63 @@ export async function updateAccount(
       if (validatedData.management_fee_type !== undefined) {
         updatePayload.management_fee_type = validatedData.management_fee_type;
       }
+      if (validatedData.interest_mode !== undefined) {
+        updatePayload.interest_mode = validatedData.interest_mode;
+      }
+      if (validatedData.declared_interest_rate !== undefined) {
+        updatePayload.declared_interest_rate = validatedData.declared_interest_rate;
+      }
     } else {
-      // Para cuentas estándar (efectivo y bancos), se permite ajustar el saldo disponible
+      // Para cuentas estándar (efectivo y bancos), se permite ajustar el saldo disponible.
+      // Sincronizamos `initial_balance` con Decimal.js (desiredBalance - netTransactionsDelta)
+      // para que `recalculate_account_balance` preserve exactamente el saldo deseado tras futuros triggers.
       const balance =
         validatedData.current_balance ?? validatedData.balance ?? validatedData.initial_balance;
       if (balance !== undefined) {
-        updatePayload.current_balance = balance;
+        const desiredBalanceDec = new Decimal(balance).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+        updatePayload.current_balance = desiredBalanceDec.toNumber();
+
+        const [{ data: outRows, error: outErr }, { data: inRows, error: inErr }] = await Promise.all([
+          supabase
+            .from("transactions")
+            .select("amount, transaction_type")
+            .eq("account_id", accountId)
+            .eq("user_id", user.id),
+          supabase
+            .from("transactions")
+            .select("amount, four_per_thousand_amount")
+            .eq("destination_account_id", accountId)
+            .eq("transaction_type", "transfer")
+            .eq("user_id", user.id),
+        ]);
+
+        if (!outErr && !inErr) {
+          let netDeltaDec = new Decimal(0);
+
+          for (const row of outRows || []) {
+            const amtDec = new Decimal(row.amount ?? 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            if (row.transaction_type === "income") {
+              netDeltaDec = netDeltaDec.plus(amtDec);
+            } else if (row.transaction_type === "expense" || row.transaction_type === "transfer") {
+              netDeltaDec = netDeltaDec.minus(amtDec);
+            }
+          }
+
+          for (const row of inRows || []) {
+            const amtDec = new Decimal(row.amount ?? 0).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+            const gmfDec = new Decimal(row.four_per_thousand_amount ?? 0).toDecimalPlaces(
+              2,
+              Decimal.ROUND_HALF_UP
+            );
+            const netIncomingDec = Decimal.max(0, amtDec.minus(gmfDec));
+            netDeltaDec = netDeltaDec.plus(netIncomingDec);
+          }
+
+          updatePayload.initial_balance = desiredBalanceDec
+            .minus(netDeltaDec)
+            .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+            .toNumber();
+        }
       }
       if ("has_four_per_thousand" in validatedData && validatedData.has_four_per_thousand !== undefined) {
         updatePayload.has_four_per_thousand =
@@ -266,6 +322,8 @@ export async function updateAccount(
       updatePayload.payment_due_day = null;
       updatePayload.management_fee = null;
       updatePayload.management_fee_type = null;
+      updatePayload.interest_mode = null;
+      updatePayload.declared_interest_rate = null;
     }
 
     const { data: updatedAccount, error: updateError } = await supabase

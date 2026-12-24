@@ -4,6 +4,12 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { formatMoneyCOP } from "@/lib/finance/money";
 import type { ProjectedInstallment } from "@/lib/finance/projections";
+import { estimateMonthlyInterest } from "@/lib/finance/interest";
+import {
+  buildStatementCycleSummaries,
+  calculateStatementBalanceStatus,
+  type StatementCycleSummary,
+} from "@/lib/finance/statement-payments";
 import type { CreditCardStatementRow } from "@/types/database.types";
 import type { AccountRow } from "@/features/accounts/actions/account-actions";
 import {
@@ -44,15 +50,6 @@ interface InstallmentProjectionsCardProps {
   onStatementPaid?: (result: MarkExtractAsPaidResult) => void;
 }
 
-interface StatementGroup {
-  key: string;
-  month: string;
-  accountId: string;
-  accountName: string;
-  total: number;
-  items: ProjectedInstallment[];
-}
-
 function formatPaymentDateTime(isoString: string | null | undefined): string {
   if (!isoString) return "Fecha no registrada";
   try {
@@ -76,7 +73,7 @@ export function InstallmentProjectionsCard({
   const router = useRouter();
 
   // Modal de pago
-  const [selectedGroupToPay, setSelectedGroupToPay] = useState<StatementGroup | null>(null);
+  const [selectedGroupToPay, setSelectedGroupToPay] = useState<StatementCycleSummary | null>(null);
 
   // Registro local optimista de pagos recientes
   const [optimisticPaidKeys, setOptimisticPaidKeys] = useState<Set<string>>(new Set());
@@ -103,56 +100,67 @@ export function InstallmentProjectionsCard({
     return [...localPaidStatements, ...statements];
   }, [localPaidStatements, statements]);
 
-  // Conjunto de claves de extractos pagados
-  const paidKeysSet = useMemo(() => {
-    const set = new Set<string>();
+  // Mapa de extractos por clave exacta `${account_id}_${statement_month}` (sin colisión entre tarjetas)
+  const statementsByKey = useMemo(() => {
+    const map = new Map<string, CreditCardStatementRow>();
     for (const s of allStatements) {
-      if (s.is_paid) {
-        set.add(`${s.account_id}_${s.statement_month}`);
-        set.add(s.statement_month);
+      const key = `${s.account_id}_${s.statement_month}`;
+      if (!map.has(key)) {
+        map.set(key, s);
       }
     }
+    return map;
+  }, [allStatements]);
+
+  // Conjunto de claves de extractos completamente pagados
+  const paidKeysSet = useMemo(() => {
+    const set = new Set<string>();
+    statementsByKey.forEach((s, key) => {
+      if (s.is_paid) {
+        set.add(key);
+      }
+    });
     optimisticPaidKeys.forEach((key) => {
       set.add(key);
     });
     return set;
-  }, [allStatements, optimisticPaidKeys]);
+  }, [statementsByKey, optimisticPaidKeys]);
 
-  // Agrupar proyecciones por tarjeta y mes de extracto ("accountId_YYYY-MM")
-  const groupedStatements = useMemo(() => {
-    const map = new Map<string, StatementGroup>();
+  // Deuda activa consolidada en tarjetas de crédito
+  const cardsWithDebt = useMemo(() => {
+    return creditCards.filter((c) => Number(c.current_balance ?? 0) > 0);
+  }, [creditCards]);
 
-    for (const proj of projections) {
-      const accountId = proj.accountId || "default";
-      const key = `${accountId}_${proj.statementMonth}`;
-      const amt = parseFloat(proj.amount);
+  const totalActiveCardDebt = useMemo(() => {
+    return cardsWithDebt.reduce((sum, c) => sum + Number(c.current_balance ?? 0), 0);
+  }, [cardsWithDebt]);
 
-      const existing = map.get(key);
-      if (existing) {
-        existing.total += amt;
-        existing.items.push(proj);
-      } else {
-        map.set(key, {
-          key,
-          month: proj.statementMonth,
-          accountId,
-          accountName: proj.accountName,
-          total: amt,
-          items: [proj],
-        });
-      }
+  // Mes civil actual en America/Bogota (YYYY-MM)
+  const currentBogotaMonth = useMemo(() => {
+    try {
+      return new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" }).slice(0, 7);
+    } catch {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     }
+  }, []);
 
-    return Array.from(map.values()).sort((a, b) => a.month.localeCompare(b.month));
-  }, [projections]);
+  // Agrupar proyecciones e integrar cuota de manejo por tarjeta y mes de extracto de forma idempotente
+  const groupedStatements = useMemo(() => {
+    return buildStatementCycleSummaries({
+      projections,
+      creditCards,
+      currentStatementMonth: currentBogotaMonth,
+    });
+  }, [projections, creditCards, currentBogotaMonth]);
 
   // Separar en extractos pendientes y extractos pagados
   const { pendingStatements, paidStatements } = useMemo(() => {
-    const pending: StatementGroup[] = [];
-    const paid: StatementGroup[] = [];
+    const pending: StatementCycleSummary[] = [];
+    const paid: StatementCycleSummary[] = [];
 
     for (const group of groupedStatements) {
-      const isPaid = paidKeysSet.has(group.key) || paidKeysSet.has(group.month);
+      const isPaid = paidKeysSet.has(group.key);
       if (isPaid) {
         paid.push(group);
       } else {
@@ -160,18 +168,45 @@ export function InstallmentProjectionsCard({
       }
     }
 
+    // Incluir extractos con abono parcial registrados en BD que no estén ya en groupedStatements
+    statementsByKey.forEach((stmt, key) => {
+      if (!stmt.is_paid && Number(stmt.paid_amount ?? 0) > 0) {
+        const exists = pending.some((g) => g.key === key) || paid.some((g) => g.key === key);
+        if (!exists) {
+          const card = creditCards.find((c) => c.id === stmt.account_id);
+          pending.push({
+            key,
+            month: stmt.statement_month,
+            accountId: stmt.account_id,
+            accountName: card?.name ?? "Tarjeta de Crédito",
+            installmentsSubtotal: String(stmt.installments_amount ?? stmt.total_amount ?? 0),
+            managementFeeAmount: String(stmt.management_fee_amount ?? 0),
+            managementFeeIncluded: Number(stmt.management_fee_amount ?? 0) > 0,
+            managementFeeReason: "",
+            totalAmount: String(stmt.total_amount ?? 0),
+            items: [],
+          });
+        }
+      }
+    });
+
+    pending.sort((a, b) => a.month.localeCompare(b.month));
     return { pendingStatements: pending, paidStatements: paid };
-  }, [groupedStatements, paidKeysSet]);
+  }, [groupedStatements, paidKeysSet, statementsByKey, creditCards]);
 
   const handlePaymentSuccess = (result: MarkExtractAsPaidResult) => {
     if (selectedGroupToPay) {
-      setOptimisticPaidKeys((prev) => {
-        const next = new Set(prev);
-        next.add(selectedGroupToPay.key);
-        next.add(selectedGroupToPay.month);
-        return next;
-      });
-      setLocalPaidStatements((prev) => [result.statement, ...prev]);
+      if (result.statement.is_paid) {
+        setOptimisticPaidKeys((prev) => {
+          const next = new Set(prev);
+          next.add(selectedGroupToPay.key);
+          return next;
+        });
+      }
+      setLocalPaidStatements((prev) => [
+        result.statement,
+        ...prev.filter((s) => s.id !== result.statement.id),
+      ]);
     }
 
     if (onStatementPaid) {
@@ -213,7 +248,7 @@ export function InstallmentProjectionsCard({
     setExpandedPaidKey((prev) => (prev === key ? null : key));
   };
 
-  if (projections.length === 0) {
+  if (groupedStatements.length === 0) {
     return (
       <div className="p-8 border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#131B2E] rounded-2xl text-center space-y-3 shadow-sm">
         <div className="w-12 h-12 rounded-full bg-amber-500/10 text-amber-600 dark:text-[#D4AF37] border border-amber-500/20 mx-auto flex items-center justify-center">
@@ -233,18 +268,61 @@ export function InstallmentProjectionsCard({
     <div className="space-y-4">
       {/* Sección 1: Extractos Pendientes de Pago */}
       {pendingStatements.length === 0 ? (
-        <div className="p-6 border border-[#10B981]/20 bg-[#10B981]/5 rounded-xl text-center space-y-2">
-          <div className="w-10 h-10 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25 mx-auto flex items-center justify-center">
-            <Sparkles className="w-5 h-5" />
+        totalActiveCardDebt > 0 ? (
+          <div className="p-6 border border-amber-500/25 bg-amber-500/[0.06] rounded-xl text-center space-y-3">
+            <div className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-[#D4AF37] border border-amber-500/25 mx-auto flex items-center justify-center">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+              Tienes deuda activa pendiente: {formatMoneyCOP(totalActiveCardDebt)}
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
+              Aunque no haya un corte proyectado pendiente, aún registras saldo adeudado en tus tarjetas.
+              Puedes realizar un abono parcial o pago total.
+            </p>
+            {cardsWithDebt[0] && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {cardsWithDebt.map((card) => (
+                  <Button
+                    key={card.id}
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      setSelectedGroupToPay({
+                        key: `${card.id}_${currentBogotaMonth}`,
+                        month: currentBogotaMonth,
+                        accountId: card.id,
+                        accountName: card.name,
+                        installmentsSubtotal: String(card.current_balance ?? 0),
+                        managementFeeAmount: "0.00",
+                        managementFeeIncluded: false,
+                        managementFeeReason: "",
+                        totalAmount: String(card.current_balance ?? 0),
+                        items: [],
+                      })
+                    }
+                    className="bg-amber-600 hover:bg-amber-700 text-white dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs"
+                  >
+                    Pagar {card.name} ({formatMoneyCOP(card.current_balance ?? 0)})
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
-          <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
-            ¡Estás al día! No tienes extractos pendientes de pago
-          </h4>
-          <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
-            Todos los extractos proyectados hasta la fecha han sido liquidados. Puedes consultar el
-            historial de extractos pagados a continuación.
-          </p>
-        </div>
+        ) : (
+          <div className="p-6 border border-[#10B981]/20 bg-[#10B981]/5 rounded-xl text-center space-y-2">
+            <div className="w-10 h-10 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25 mx-auto flex items-center justify-center">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+              ¡Estás al día! No tienes extractos pendientes de pago
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
+              Todos los extractos proyectados hasta la fecha han sido liquidados. Puedes consultar el
+              historial de extractos pagados a continuación.
+            </p>
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -257,47 +335,142 @@ export function InstallmentProjectionsCard({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {pendingStatements.map((group) => (
+            {pendingStatements.map((group) => {
+              const existingStmt = statementsByKey.get(group.key);
+              const balanceStatus = existingStmt
+                ? calculateStatementBalanceStatus({
+                    totalAmount: existingStmt.total_amount ?? group.totalAmount,
+                    paidAmount: existingStmt.paid_amount,
+                    isPaid: existingStmt.is_paid,
+                  })
+                : null;
+              const isPartial = Boolean(balanceStatus?.isPartiallyPaid);
+              const displayAmount = isPartial
+                ? balanceStatus!.remainingAmount
+                : group.totalAmount;
+
+              return (
               <div
                 key={group.key}
                 className="p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#0B0F19]/50 flex flex-col justify-between transition-all hover:border-amber-500/30 dark:hover:border-[#D4AF37]/30"
               >
                 <div>
                   {/* Encabezado del extracto pendiente */}
-                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-2.5 gap-2">
                     <div>
-                      <span className="text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC] uppercase tracking-wider block">
-                        Extracto {group.month}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC] uppercase tracking-wider block">
+                          Extracto {group.month}
+                        </span>
+                        {isPartial && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-700 dark:text-[#D4AF37] border border-amber-500/30">
+                            Abono parcial
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
                         {group.accountName}
                       </span>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <span className="text-sm font-heading font-extrabold text-amber-600 dark:text-[#D4AF37] block">
-                        {formatMoneyCOP(group.total)}
+                        {formatMoneyCOP(displayAmount)}
                       </span>
                       <span className="text-[10px] text-slate-500 dark:text-[#94A3B8]">
-                        {group.items.length} cuota{group.items.length > 1 ? "s" : ""}
+                        {isPartial
+                          ? `Restante de ${formatMoneyCOP(balanceStatus!.totalAmount)}`
+                          : `${group.items.length} cuota${group.items.length === 1 ? "" : "s"}${group.managementFeeIncluded ? " + cuota manejo" : ""}`}
                       </span>
                     </div>
                   </div>
+                  {isPartial && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">Ya abonado:</span>
+                      <span className="font-heading font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatMoneyCOP(balanceStatus!.paidAmount)}
+                      </span>
+                    </div>
+                  )}
 
-                  {/* Lista de cuotas diferidas */}
-                  <div className="py-2.5 space-y-1.5 max-h-36 overflow-y-auto">
-                    {group.items.map((item, idx) => (
-                      <div
-                        key={`${item.transactionId}-${idx}`}
-                        className="flex justify-between items-center text-xs py-1 border-b border-slate-200/50 dark:border-white/[0.04] last:border-0"
+                  {/* Desglose explícito: Cuotas/Compras vs. Cuota de Manejo e Interés Estimado */}
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-white/80 dark:bg-[#131B2E]/80 border border-slate-200/80 dark:border-white/[0.06] space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">Compras / cuotas:</span>
+                      <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                        {formatMoneyCOP(group.installmentsSubtotal)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">Cuota de manejo:</span>
+                      <span
+                        className={`font-heading font-semibold ${
+                          group.managementFeeIncluded
+                            ? "text-amber-700 dark:text-[#D4AF37]"
+                            : "text-emerald-700 dark:text-emerald-400"
+                        }`}
                       >
-                        <span className="text-slate-700 dark:text-[#CBD5E1] truncate max-w-[160px]">
-                          {item.description} (Cuota {item.installmentNumber}/{item.totalInstallments})
-                        </span>
-                        <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] text-[11px]">
-                          {formatMoneyCOP(item.amount)}
-                        </span>
-                      </div>
-                    ))}
+                        {group.managementFeeIncluded
+                          ? `+${formatMoneyCOP(group.managementFeeAmount)}`
+                          : "$0 (Exenta)"}
+                      </span>
+                    </div>
+                    {(() => {
+                      const matchedCard = creditCards?.find((c) => c.id === group.accountId);
+                      if (
+                        !matchedCard ||
+                        !matchedCard.interest_mode ||
+                        matchedCard.interest_mode === "none"
+                      ) {
+                        return null;
+                      }
+                      const interestEval = estimateMonthlyInterest({
+                        principalBalance: matchedCard.current_balance,
+                        interestMode: matchedCard.interest_mode,
+                        declaredRate: matchedCard.declared_interest_rate,
+                      });
+                      if (parseFloat(interestEval.estimatedInterest) <= 0) return null;
+                      return (
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-200/60 dark:border-white/[0.05]">
+                          <span className="text-slate-600 dark:text-[#94A3B8]">
+                            Interés estimado ({interestEval.effectiveMonthlyRatePercent}% M.V.):
+                          </span>
+                          <span className="font-heading font-semibold text-amber-700 dark:text-amber-300">
+                            ~{formatMoneyCOP(interestEval.estimatedInterest)}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Lista de cuotas (incluidas compras a 1 cuota) */}
+                  <div className="py-2.5 space-y-1.5 max-h-36 overflow-y-auto">
+                    {group.items.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] italic py-1">
+                        Sin compras registradas en este ciclo (solo cuota de manejo).
+                      </p>
+                    ) : (
+                      group.items.map((item, idx) => (
+                        <div
+                          key={`${item.transactionId}-${idx}`}
+                          className="flex justify-between items-center text-xs py-1 border-b border-slate-200/50 dark:border-white/[0.04] last:border-0 gap-2"
+                        >
+                          <span className="text-slate-700 dark:text-[#CBD5E1] truncate max-w-[150px]">
+                            {item.description}{" "}
+                            {item.totalInstallments <= 1
+                              ? "(1 cuota)"
+                              : `(Cuota ${item.installmentNumber}/${item.totalInstallments})`}
+                          </span>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[9px] font-semibold">
+                              Pendiente
+                            </span>
+                            <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC] text-[11px]">
+                              {formatMoneyCOP(item.amount)}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
 
@@ -314,7 +487,8 @@ export function InstallmentProjectionsCard({
                   </Button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -371,7 +545,7 @@ export function InstallmentProjectionsCard({
                           </div>
                           <div className="text-right">
                             <span className="text-xs font-heading font-extrabold text-slate-900 dark:text-[#F8FAFC] block">
-                              {formatMoneyCOP(statementRecord?.paid_amount || statementRecord?.total_amount || group.total)}
+                              {formatMoneyCOP(statementRecord?.paid_amount || statementRecord?.total_amount || group.totalAmount)}
                             </span>
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-[#10B981]">
                               <CheckCircle2 className="w-3 h-3" /> Pagado
@@ -403,8 +577,23 @@ export function InstallmentProjectionsCard({
                                 <Receipt className="w-4 h-4 text-slate-600 dark:text-[#94A3B8] flex-shrink-0" />
                                 <span>
                                   <strong className="text-slate-900 dark:text-[#F8FAFC]">Monto liquidado:</strong>{" "}
-                                  {formatMoneyCOP(statementRecord?.paid_amount || statementRecord?.total_amount || group.total)}
+                                  {formatMoneyCOP(statementRecord?.paid_amount || statementRecord?.total_amount || group.totalAmount)}
                                 </span>
+                              </div>
+
+                              <div className="pt-1.5 border-t border-slate-200 dark:border-white/[0.08] space-y-1 text-[11px]">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-600 dark:text-[#94A3B8]">Compras / cuotas:</span>
+                                  <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                                    {formatMoneyCOP(statementRecord?.installments_amount ?? group.installmentsSubtotal)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-slate-600 dark:text-[#94A3B8]">Cuota de manejo:</span>
+                                  <span className="font-heading font-semibold text-amber-700 dark:text-[#D4AF37]">
+                                    {formatMoneyCOP(statementRecord?.management_fee_amount ?? group.managementFeeAmount)}
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
@@ -414,20 +603,39 @@ export function InstallmentProjectionsCard({
                                 Cuotas incluidas ({group.items.length})
                               </p>
                               <div className="divide-y divide-slate-200 dark:divide-white/[0.06]">
-                                {group.items.map((item, idx) => (
-                                  <div
-                                    key={`${item.transactionId}-${idx}`}
-                                    className="py-1.5 flex justify-between items-center text-xs"
-                                  >
-                                    <span className="text-slate-800 dark:text-[#F8FAFC] truncate max-w-[170px]">
-                                      {item.description} (Cuota {item.installmentNumber}/
-                                      {item.totalInstallments})
-                                    </span>
-                                    <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
-                                      {formatMoneyCOP(item.amount)}
-                                    </span>
-                                  </div>
-                                ))}
+                                {group.items.map((item, idx) => {
+                                  const isCustomPartial =
+                                    (statementRecord?.payment_type === "custom_payment" ||
+                                      statementRecord?.payment_type === "custom") &&
+                                    Number(statementRecord?.paid_amount || 0) < Number(group.totalAmount);
+                                  return (
+                                    <div
+                                      key={`${item.transactionId}-${idx}`}
+                                      className="py-1.5 flex justify-between items-center text-xs gap-2"
+                                    >
+                                      <span className="text-slate-800 dark:text-[#F8FAFC] truncate max-w-[140px]">
+                                        {item.description}{" "}
+                                        {item.totalInstallments <= 1
+                                          ? "(1 cuota)"
+                                          : `(Cuota ${item.installmentNumber}/${item.totalInstallments})`}
+                                      </span>
+                                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                            isCustomPartial
+                                              ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                              : "bg-[#10B981]/15 text-emerald-700 dark:text-[#10B981]"
+                                          }`}
+                                        >
+                                          {isCustomPartial ? "Abono parcial" : "Pagada"}
+                                        </span>
+                                        <span className="font-heading font-semibold text-slate-900 dark:text-[#F8FAFC]">
+                                          {formatMoneyCOP(item.amount)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </div>
 
@@ -446,7 +654,7 @@ export function InstallmentProjectionsCard({
                                       amount:
                                         statementRecord.paid_amount ||
                                         statementRecord.total_amount ||
-                                        group.total,
+                                        Number(group.totalAmount),
                                     })
                                   }
                                   className="text-xs text-[#F43F5E] hover:text-[#F43F5E] hover:bg-[#F43F5E]/10 border-[#F43F5E]/30 rounded-xl flex items-center gap-1.5"
@@ -504,10 +712,11 @@ export function InstallmentProjectionsCard({
             statementMonth={selectedGroupToPay.month}
             creditCardId={selectedGroupToPay.accountId}
             creditCardName={selectedGroupToPay.accountName}
-            totalAmount={selectedGroupToPay.total}
+            totalAmount={selectedGroupToPay.installmentsSubtotal}
             totalCardDebt={matchedCard?.current_balance}
             managementFeeAmount={matchedCard?.management_fee}
             managementFeeType={matchedCard?.management_fee_type}
+            hasUsageInPeriod={selectedGroupToPay.items.length > 0}
             paymentAccounts={paymentAccounts}
             onSuccess={handlePaymentSuccess}
           />
@@ -546,9 +755,9 @@ export function InstallmentProjectionsCard({
                   Efectos de la reversión:
                 </p>
                 <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-600 dark:text-[#94A3B8]">
-                  <li>El extracto volverá a quedar en estado <strong>Pendiente</strong>.</li>
+                  <li>El extracto y sus cuotas (incluidas compras a 1 cuota) volverán a estado <strong>Pendiente</strong>.</li>
                   <li>Se restaurará la deuda en la tarjeta por <strong>{formatMoneyCOP(statementToRevert.amount)}</strong>.</li>
-                  <li>Se reembolsará el dinero a la cuenta de débito si se registró un egreso.</li>
+                  <li>Se reembolsará el total debitado a la cuenta origen (incluido el <strong>4×1000</strong> si aplicó) y se eliminará la transacción vinculada.</li>
                 </ul>
               </div>
             </div>

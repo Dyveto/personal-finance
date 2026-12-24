@@ -1,4 +1,5 @@
 import { z } from "zod";
+import Decimal from "decimal.js";
 import { parseCivilDate } from "@/lib/finance/calendar";
 
 /**
@@ -61,7 +62,7 @@ export const PositiveMoneySchema = z
         });
         return z.NEVER;
       }
-      return parseFloat(val.toFixed(2));
+      return new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
     }
 
     let clean = val.replace(/[$ ]/g, "");
@@ -83,8 +84,8 @@ export const PositiveMoneySchema = z
       return z.NEVER;
     }
 
-    const num = parseFloat(clean);
-    if (!Number.isFinite(num) || num <= 0) {
+    const dec = new Decimal(clean);
+    if (!dec.isFinite() || dec.lte(0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Amount must be greater than zero",
@@ -92,7 +93,7 @@ export const PositiveMoneySchema = z
       return z.NEVER;
     }
 
-    return num;
+    return dec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   });
 
 /**
@@ -112,7 +113,7 @@ export const NonNegativeMoneySchema = z
         });
         return z.NEVER;
       }
-      return parseFloat(val.toFixed(2));
+      return new Decimal(val).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
     }
 
     let clean = val.replace(/[$ ]/g, "");
@@ -134,8 +135,8 @@ export const NonNegativeMoneySchema = z
       return z.NEVER;
     }
 
-    const num = parseFloat(clean);
-    if (!Number.isFinite(num) || num < 0) {
+    const dec = new Decimal(clean);
+    if (!dec.isFinite() || dec.lt(0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Initial balance cannot be negative",
@@ -143,9 +144,76 @@ export const NonNegativeMoneySchema = z
       return z.NEVER;
     }
 
-    return num;
+    return dec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toNumber();
   })
   .default(0);
+
+/**
+ * Validador estricto para entradas de usuario en COP sin centavos (> 0, entero).
+ */
+export const IntegerCopMoneySchema = z
+  .union([z.number(), z.string().trim()])
+  .transform((val, ctx) => {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val <= 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "El monto en COP debe ser un entero mayor a 0 (sin centavos)",
+        });
+        return z.NEVER;
+      }
+      return val;
+    }
+
+    const clean = val.replace(/[$ .]/g, "");
+    if (!/^\d+$/.test(clean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El monto en COP no admite centavos ni decimales",
+      });
+      return z.NEVER;
+    }
+
+    const num = parseInt(clean, 10);
+    if (!Number.isFinite(num) || num <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El monto en COP debe ser mayor a 0",
+      });
+      return z.NEVER;
+    }
+
+    return num;
+  });
+
+/**
+ * Validador estricto para saldos o cuotas en COP sin centavos (>= 0, entero).
+ */
+export const NonNegativeIntegerCopMoneySchema = z
+  .union([z.number(), z.string().trim()])
+  .transform((val, ctx) => {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val) || !Number.isInteger(val) || val < 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "El valor en COP debe ser un entero mayor o igual a 0 (sin centavos)",
+        });
+        return z.NEVER;
+      }
+      return val;
+    }
+
+    const clean = val.replace(/[$ .]/g, "");
+    if (!/^\d+$/.test(clean)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "El valor en COP no admite centavos ni decimales",
+      });
+      return z.NEVER;
+    }
+
+    return parseInt(clean, 10);
+  });
 
 /**
  * Catálogo de modalidades de cobro de cuota de manejo en tarjetas de crédito.
@@ -158,6 +226,20 @@ export const ManagementFeeTypeSchema = z.enum(
 );
 
 export type ManagementFeeType = z.infer<typeof ManagementFeeTypeSchema>;
+
+export const CreditCardInterestModeSchema = z.enum(
+  ["none", "fixed_rate", "variable_ea", "manual_per_statement"],
+  {
+    message: "Modalidad de interés inválida",
+  }
+);
+
+export const DeclaredInterestRateSchema = z
+  .number()
+  .min(0, "La tasa de interés no puede ser negativa")
+  .max(200, "La tasa de interés no puede superar el 200%")
+  .nullable()
+  .optional();
 
 /**
  * Esquema para cuentas estándar (Efectivo y Bancos).
@@ -181,6 +263,8 @@ export const StandardAccountSchema = z.object({
   payment_due_day: z.null().optional(),
   management_fee: z.null().optional(),
   management_fee_type: z.null().optional(),
+  interest_mode: z.null().optional(),
+  declared_interest_rate: z.null().optional(),
 });
 
 /**
@@ -202,6 +286,8 @@ export const CreditCardAccountSchema = z.object({
   payment_due_day: DayOfMonthSchema,
   management_fee: NonNegativeMoneySchema.default(0),
   management_fee_type: ManagementFeeTypeSchema.default("exempt"),
+  interest_mode: CreditCardInterestModeSchema.default("none"),
+  declared_interest_rate: DeclaredInterestRateSchema,
 });
 
 /**
@@ -239,6 +325,8 @@ export const UpdateStandardAccountSchema = z.object({
   payment_due_day: z.null().optional(),
   management_fee: z.null().optional(),
   management_fee_type: z.null().optional(),
+  interest_mode: z.null().optional(),
+  declared_interest_rate: z.null().optional(),
 });
 
 /**
@@ -264,6 +352,8 @@ export const UpdateCreditCardAccountSchema = z.object({
   payment_due_day: DayOfMonthSchema.optional(),
   management_fee: NonNegativeMoneySchema.optional(),
   management_fee_type: ManagementFeeTypeSchema.optional(),
+  interest_mode: CreditCardInterestModeSchema.optional(),
+  declared_interest_rate: DeclaredInterestRateSchema,
 });
 
 /**
@@ -324,7 +414,12 @@ export type UpdateCategoryInput = z.infer<typeof UpdateCategorySchema>;
 export const CreateTransactionSchema = z
   .object({
     account_id: z.string().uuid("Invalid account UUID"),
+    destination_account_id: z.string().uuid("Invalid destination account UUID").nullable().optional(),
     category_id: z.string().uuid("Invalid category UUID").nullable().optional(),
+    categoryIds: z
+      .array(z.string().uuid("Invalid category UUID"))
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
     new_category_name: z
       .string()
       .trim()
@@ -338,24 +433,51 @@ export const CreateTransactionSchema = z
       .min(1, "Description is required")
       .max(255, "Description cannot exceed 255 characters"),
     amount: PositiveMoneySchema,
-    transaction_type: z.enum(["income", "expense"], {
-      message: "Transaction type must be 'income' or 'expense'",
+    transaction_type: z.enum(["income", "expense", "transfer"], {
+      message: "Transaction type must be 'income', 'expense', or 'transfer'",
     }),
     transaction_date: CivilDateSchema,
     is_installment: z.boolean().default(false),
     installment_count: InstallmentCountSchema.default(1),
     four_per_thousand_amount: PositiveMoneySchema.optional().nullable(),
     is_four_per_thousand_applied: z.boolean().optional().default(false),
+    is_reimbursement: z.boolean().optional().default(false),
+    is_loan_principal: z.boolean().optional().default(false),
     notes: z.string().trim().max(1000, "Notes cannot exceed 1000 characters").nullable().optional(),
   })
   .superRefine((data, ctx) => {
-    // Debe proveerse category_id o new_category_name
-    if (!data.category_id && !data.new_category_name) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["category_id"],
-        message: "Debes seleccionar una categoría o ingresar el nombre de una nueva",
-      });
+    // Reglas específicas para transferencias entre cuentas
+    if (data.transaction_type === "transfer") {
+      if (!data.destination_account_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["destination_account_id"],
+          message: "Debes seleccionar una cuenta destino para la transferencia",
+        });
+      } else if (data.destination_account_id === data.account_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["destination_account_id"],
+          message: "La cuenta destino debe ser distinta a la cuenta origen",
+        });
+      }
+      if (data.installment_count > 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["installment_count"],
+          message: "Las transferencias no pueden tener cuotas",
+        });
+      }
+    } else {
+      // Debe proveerse categoryIds, category_id o new_category_name para ingresos/gastos
+      const hasCategoryIds = Array.isArray(data.categoryIds) && data.categoryIds.length > 0;
+      if (!hasCategoryIds && !data.category_id && !data.new_category_name) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["category_id"],
+          message: "Debes seleccionar al menos una categoría o ingresar el nombre de una nueva",
+        });
+      }
     }
 
     // Si la transacción es de tipo ingreso, no puede tener cuotas
@@ -383,6 +505,10 @@ export const CreateInstallmentPurchaseSchema = z
   .object({
     account_id: z.string().uuid("Invalid credit card account UUID"),
     category_id: z.string().uuid("Invalid category UUID").nullable().optional(),
+    categoryIds: z
+      .array(z.string().uuid("Invalid category UUID"))
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
     new_category_name: z
       .string()
       .trim()
@@ -398,14 +524,24 @@ export const CreateInstallmentPurchaseSchema = z
     amount: PositiveMoneySchema,
     transaction_date: CivilDateSchema,
     installment_count: InstallmentCountSchema,
+    paid_installments_count: z.number().int().min(0).default(0).optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
   })
   .superRefine((data, ctx) => {
-    if (!data.category_id && !data.new_category_name) {
+    const hasCategoryIds = Array.isArray(data.categoryIds) && data.categoryIds.length > 0;
+    if (!hasCategoryIds && !data.category_id && !data.new_category_name) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["category_id"],
-        message: "Debes seleccionar una categoría o ingresar el nombre de una nueva",
+        message: "Debes seleccionar al menos una categoría o ingresar el nombre de una nueva",
+      });
+    }
+    const paidCount = data.paid_installments_count ?? 0;
+    if (paidCount > 0 && paidCount >= data.installment_count) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["paid_installments_count"],
+        message: "Las cuotas previas pagadas deben ser menores al total de cuotas",
       });
     }
   });
@@ -430,12 +566,17 @@ export const UpdateTransactionSchema = z
       .optional(),
     amount: PositiveMoneySchema.optional(),
     transaction_type: z
-      .enum(["income", "expense"], {
-        message: "Transaction type must be 'income' or 'expense'",
+      .enum(["income", "expense", "transfer"], {
+        message: "Transaction type must be 'income', 'expense', or 'transfer'",
       })
       .optional(),
     transaction_date: CivilDateSchema.optional(),
+    destination_account_id: z.string().uuid("Invalid destination account UUID").nullable().optional(),
     category_id: z.string().uuid("Invalid category UUID").nullable().optional(),
+    categoryIds: z
+      .array(z.string().uuid("Invalid category UUID"))
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
     new_category_name: z
       .string()
       .trim()
@@ -447,6 +588,8 @@ export const UpdateTransactionSchema = z
     installment_count: InstallmentCountSchema.optional(),
     four_per_thousand_amount: PositiveMoneySchema.optional().nullable(),
     is_four_per_thousand_applied: z.boolean().optional(),
+    is_reimbursement: z.boolean().optional(),
+    is_loan_principal: z.boolean().optional(),
     notes: z.string().trim().max(1000, "Notes cannot exceed 1000 characters").nullable().optional(),
     is_paid: z.boolean().optional(),
   })
@@ -458,6 +601,26 @@ export const UpdateTransactionSchema = z
         message: "Income transactions cannot have installments",
       });
     }
+    if (data.transaction_type === "transfer") {
+      if (data.installment_count && data.installment_count > 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["installment_count"],
+          message: "Las transferencias no pueden tener cuotas",
+        });
+      }
+      if (
+        data.destination_account_id &&
+        data.account_id &&
+        data.destination_account_id === data.account_id
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["destination_account_id"],
+          message: "La cuenta destino debe ser distinta a la cuenta origen",
+        });
+      }
+    }
   });
 
 export type UpdateTransactionInput = z.infer<typeof UpdateTransactionSchema>;
@@ -465,9 +628,13 @@ export type UpdateTransactionInput = z.infer<typeof UpdateTransactionSchema>;
 /**
  * Modalidades de pago de extracto de tarjeta de crédito.
  */
-export const StatementPaymentTypeSchema = z.enum(["minimum", "full", "custom"], {
-  message: "La modalidad de pago debe ser 'minimum', 'full' o 'custom'",
-});
+export const StatementPaymentTypeSchema = z.enum(
+  ["minimum", "statement_total", "full_debt", "custom_payment", "full", "custom"],
+  {
+    message:
+      "La modalidad de pago debe ser 'minimum', 'statement_total', 'full_debt', 'custom_payment', 'full' o 'custom'",
+  }
+);
 
 export type StatementPaymentType = z.infer<typeof StatementPaymentTypeSchema>;
 
@@ -544,6 +711,81 @@ export {
   type UserAccount,
   type SmsParseResult,
 } from "@/lib/sms-transaction-parser";
+
+/**
+ * Esquemas de validación para Préstamos por cobrar (con % interés) y Bolsillos por cuenta.
+ */
+export const LoanInterestModeSchema = z.enum(["none", "simple", "fixed"], {
+  message: "Modalidad de interés inválida (none, simple o fixed)",
+});
+
+export const CreateLoanSchema = z.object({
+  account_id: z.string().uuid("Cuenta origen inválida"),
+  borrower_name: z
+    .string()
+    .trim()
+    .min(1, "El nombre del titular/deudor es obligatorio")
+    .max(120, "El nombre no puede superar 120 caracteres"),
+  principal_amount: PositiveMoneySchema,
+  interest_rate: z.number().min(0, "La tasa no puede ser negativa").max(200, "Máximo 200%").default(0),
+  interest_mode: LoanInterestModeSchema.default("none"),
+  total_installments: z.number().int().min(1, "Mínimo 1 cuota").default(1),
+  due_date: CivilDateSchema.nullable().optional(),
+  disbursement_date: CivilDateSchema,
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+export type CreateLoanInput = z.infer<typeof CreateLoanSchema>;
+
+export const RecordLoanRepaymentSchema = z
+  .object({
+    loan_id: z.string().uuid("ID de préstamo inválido"),
+    account_id: z.string().uuid("Cuenta destino inválida"),
+    principal_paid: NonNegativeMoneySchema.default(0),
+    interest_paid: NonNegativeMoneySchema.default(0),
+    payment_date: CivilDateSchema,
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const total = Number(data.principal_paid) + Number(data.interest_paid);
+    if (total <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["principal_paid"],
+        message: "El abono total (capital + interés) debe ser mayor a 0 COP",
+      });
+    }
+  });
+
+export type RecordLoanRepaymentInput = z.infer<typeof RecordLoanRepaymentSchema>;
+
+export const CreatePocketSchema = z.object({
+  account_id: z.string().uuid("Cuenta inválida"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "El nombre del bolsillo es obligatorio")
+    .max(80, "El nombre no puede exceder 80 caracteres"),
+  target_amount: PositiveMoneySchema.nullable().optional(),
+  allocated_amount: NonNegativeMoneySchema.default(0),
+});
+
+export type CreatePocketInput = z.infer<typeof CreatePocketSchema>;
+
+export const UpdatePocketSchema = z.object({
+  pocket_id: z.string().uuid("ID de bolsillo inválido"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "El nombre del bolsillo es obligatorio")
+    .max(80, "El nombre no puede exceder 80 caracteres")
+    .optional(),
+  target_amount: PositiveMoneySchema.nullable().optional(),
+  allocated_amount: NonNegativeMoneySchema.optional(),
+  is_archived: z.boolean().optional(),
+});
+
+export type UpdatePocketInput = z.infer<typeof UpdatePocketSchema>;
 
 
 

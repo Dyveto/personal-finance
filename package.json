@@ -1,6 +1,6 @@
 {
   "name": "personal-finance",
-  "version": "1.5.3",
+  "version": "1.6.0",
   "private": true,
   "scripts": {
     "dev": "node -e \"fs.rmSync('.next', { recursive: true, force: true })\" && next dev",

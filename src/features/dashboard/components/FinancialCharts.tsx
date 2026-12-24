@@ -15,17 +15,22 @@ import {
   Cell,
 } from "recharts";
 import { formatMoneyCOP } from "@/lib/finance/money";
+import { calculateDashboardFinancialMetrics } from "@/lib/finance/loans-and-metrics";
 import {
   PieChart as PieIcon,
   BarChart3,
   CalendarRange,
   Calendar,
+  CalendarDays,
   Layers,
   ChevronLeft,
   ChevronRight,
   RotateCcw,
   Plus,
   Minus,
+  PiggyBank,
+  Trophy,
+  Briefcase,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -364,13 +369,31 @@ export function FinancialCharts({
       bucketsMap.set(b.key, { income: 0, expense: 0, label: b.label });
     }
 
+    const getTxFlowImpact = (tx: TransactionRow) => {
+      if (tx.is_reimbursement) {
+        return { income: 0, expense: 0 };
+      }
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        const gmf =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? Number(tx.four_per_thousand_amount)
+            : 0;
+        return { income: 0, expense: gmf };
+      }
+      if (tx.transaction_type === "income") {
+        return { income: tx.amount, expense: 0 };
+      }
+      return { income: 0, expense: tx.amount };
+    };
+
     if (timeFilter === "months") {
       for (const tx of inRangeTransactions) {
         const mKey = tx.transaction_date.slice(0, 7);
         const entry = bucketsMap.get(mKey);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else if (timeFilter === "weeks") {
@@ -382,8 +405,9 @@ export function FinancialCharts({
         if (matchingBucket) {
           const entry = bucketsMap.get(matchingBucket.key);
           if (entry) {
-            if (tx.transaction_type === "income") entry.income += tx.amount;
-            else entry.expense += tx.amount;
+            const impact = getTxFlowImpact(tx);
+            entry.income += impact.income;
+            entry.expense += impact.expense;
           }
         }
       }
@@ -391,8 +415,9 @@ export function FinancialCharts({
       for (const tx of inRangeTransactions) {
         const entry = bucketsMap.get(tx.transaction_date);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else if (timeFilter === "years") {
@@ -400,8 +425,9 @@ export function FinancialCharts({
         const yKey = tx.transaction_date.slice(0, 4);
         const entry = bucketsMap.get(yKey);
         if (entry) {
-          if (tx.transaction_type === "income") entry.income += tx.amount;
-          else entry.expense += tx.amount;
+          const impact = getTxFlowImpact(tx);
+          entry.income += impact.income;
+          entry.expense += impact.expense;
         }
       }
     } else {
@@ -409,8 +435,9 @@ export function FinancialCharts({
       for (const tx of inRangeTransactions) {
         const key = tx.transaction_date;
         const current = bucketsMap.get(key) || { income: 0, expense: 0, label: key };
-        if (tx.transaction_type === "income") current.income += tx.amount;
-        else current.expense += tx.amount;
+        const impact = getTxFlowImpact(tx);
+        current.income += impact.income;
+        current.expense += impact.expense;
         bucketsMap.set(key, current);
       }
     }
@@ -421,16 +448,44 @@ export function FinancialCharts({
       expense: parseFloat(val.expense.toFixed(2)),
     }));
 
-    // 3. Agrupación para Gastos por Categoría con Porcentajes Exactos
+    // 3. Agrupación para Gastos por Categoría sin doble conteo en KPIs globales
     const categoryAggMap = new Map<string, number>();
     let totalExpenseSum = 0;
 
     for (const tx of inRangeTransactions) {
+      if (tx.is_reimbursement) {
+        continue;
+      }
+      if (tx.transaction_type === "transfer" || tx.is_loan_principal) {
+        // Excluir el principal de transferencias entre cuentas de KPIs de gasto;
+        // sumar únicamente el costo real de impuesto 4x1000 si aplicó.
+        const gmf =
+          tx.is_four_per_thousand_applied && tx.four_per_thousand_amount
+            ? Number(tx.four_per_thousand_amount)
+            : 0;
+        if (gmf > 0) {
+          totalExpenseSum += gmf;
+          categoryAggMap.set("Impuestos (4x1000)", (categoryAggMap.get("Impuestos (4x1000)") || 0) + gmf);
+        }
+        continue;
+      }
       if (tx.transaction_type === "expense") {
-        const catName = categoriesMap.get(tx.category_id) || "Otros Gastos";
-        const prev = categoryAggMap.get(catName) || 0;
-        categoryAggMap.set(catName, prev + tx.amount);
         totalExpenseSum += tx.amount;
+
+        const hydratedNames =
+          tx.categories && tx.categories.length > 0
+            ? tx.categories.map((c) => c.name).filter(Boolean)
+            : tx.category_ids && tx.category_ids.length > 0
+              ? tx.category_ids.map((cid) => categoriesMap.get(cid) || "Otros Gastos")
+              : [categoriesMap.get(tx.category_id) || "Otros Gastos"];
+
+        const uniqueNames = Array.from(new Set(hydratedNames));
+        const share = uniqueNames.length > 0 ? tx.amount / uniqueNames.length : tx.amount;
+
+        for (const catName of uniqueNames) {
+          const prev = categoryAggMap.get(catName) || 0;
+          categoryAggMap.set(catName, prev + share);
+        }
       }
     }
 
@@ -446,7 +501,9 @@ export function FinancialCharts({
     }));
 
     const totalIncomeSum = inRangeTransactions
-      .filter((t) => t.transaction_type === "income")
+      .filter(
+        (t) => t.transaction_type === "income" && !t.is_reimbursement && !t.is_loan_principal
+      )
       .reduce((sum, t) => sum + t.amount, 0);
 
     return {
@@ -470,6 +527,14 @@ export function FinancialCharts({
   const hasFlowData = useMemo(() => {
     return filteredFlowData.some((d) => d.income > 0 || d.expense > 0);
   }, [filteredFlowData]);
+
+  const activePeriodMetrics = useMemo(() => {
+    return calculateDashboardFinancialMetrics({
+      transactions: transactions || [],
+      startDate: timeWindow.startDateLimit,
+      endDate: timeWindow.endDateLimit,
+    });
+  }, [transactions, timeWindow.startDateLimit, timeWindow.endDateLimit]);
 
   const hasCategoryData = useMemo(() => {
     return filteredCategoryData.some((c) => c.value > 0);
@@ -725,6 +790,194 @@ export function FinancialCharts({
                 onChange={(e) => setCustomEndDate(e.target.value)}
                 className="h-8 text-xs bg-white dark:bg-[#0B0F19] border-slate-200 dark:border-white/[0.1] text-slate-800 dark:text-[#F8FAFC] rounded-xl"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tarjetas de Promedio diario y "Te quedó" reactivas al período activo */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="surface-card p-4 rounded-2xl flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
+              Promedio diario ({periodSummary.label})
+            </p>
+            <p className="text-xl font-heading font-extrabold text-slate-900 dark:text-[#F8FAFC] mt-0.5 truncate">
+              {formatMoneyCOP(activePeriodMetrics.dailyAverageExpense)}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+              Gasto real promedio por día del período
+            </p>
+          </div>
+          <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center flex-shrink-0">
+            <CalendarDays className="w-5 h-5 text-amber-600 dark:text-[#D4AF37]" />
+          </div>
+        </div>
+
+        <div className="surface-card p-4 rounded-2xl flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-500 dark:text-[#94A3B8]">
+              Te quedó ({periodSummary.label})
+            </p>
+            <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
+              <p
+                className={`text-xl font-heading font-extrabold ${
+                  parseFloat(activePeriodMetrics.leftoverAmount) >= 0
+                    ? "text-[#10B981]"
+                    : "text-[#F43F5E]"
+                }`}
+              >
+                {formatMoneyCOP(activePeriodMetrics.leftoverAmount)}
+              </p>
+              <span
+                className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                  parseFloat(activePeriodMetrics.leftoverAmount) >= 0
+                    ? "bg-[#10B981]/15 text-[#10B981]"
+                    : "bg-[#F43F5E]/15 text-[#F43F5E]"
+                }`}
+              >
+                {activePeriodMetrics.leftoverPercent}%
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+              Ahorro o déficit neto frente al ingreso del período
+            </p>
+          </div>
+          <div
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center flex-shrink-0 ${
+              parseFloat(activePeriodMetrics.leftoverAmount) >= 0
+                ? "bg-[#10B981]/15 border-[#10B981]/25 text-[#10B981]"
+                : "bg-[#F43F5E]/15 border-[#F43F5E]/25 text-[#F43F5E]"
+            }`}
+          >
+            <PiggyBank className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
+      {/* Récords del período reactivos al filtro activo */}
+      <div className="surface-card p-4 rounded-2xl">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
+            <h3 className="text-xs font-heading font-bold uppercase tracking-wider text-slate-700 dark:text-[#E2E8F0]">
+              Récords del período ({periodSummary.label})
+            </h3>
+          </div>
+        </div>
+
+        {!activePeriodMetrics.records.largestExpense ? (
+          <div className="p-3 rounded-xl border border-dashed border-slate-200 dark:border-white/[0.1] text-xs text-slate-500 dark:text-[#94A3B8] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+            <span>Sin gastos reales registrados en este período.</span>
+            <span className="font-semibold text-[#10B981]">
+              {activePeriodMetrics.records.zeroSpendDaysCount} días sin gastar
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Gasto más grande
+              </span>
+              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
+                {formatMoneyCOP(activePeriodMetrics.records.largestExpense.amount)}
+              </span>
+              <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block truncate">
+                {activePeriodMetrics.records.largestExpense.description}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Día más caro
+              </span>
+              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
+                {activePeriodMetrics.records.mostExpensiveDay
+                  ? formatMoneyCOP(activePeriodMetrics.records.mostExpensiveDay.totalAmount)
+                  : "$0"}
+              </span>
+              {activePeriodMetrics.records.mostExpensiveDay && (
+                <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
+                  {activePeriodMetrics.records.mostExpensiveDay.date}
+                </span>
+              )}
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Días sin gastar
+              </span>
+              <span className="font-heading font-bold text-[#10B981] block">
+                {activePeriodMetrics.records.zeroSpendDaysCount} días
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06] min-w-0">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Gasto promedio
+              </span>
+              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] block truncate">
+                {formatMoneyCOP(activePeriodMetrics.records.averageExpensePerTx)}
+              </span>
+              <span className="text-[10px] text-slate-500 dark:text-[#94A3B8] block">
+                Por movimiento real
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Gastos de trabajo / reembolsables reactivos al período */}
+      {(parseFloat(activePeriodMetrics.reimbursementsSummary.reimbursableExpensesTotal) > 0 ||
+        parseFloat(activePeriodMetrics.reimbursementsSummary.reimbursementsRecoveredTotal) > 0) && (
+        <div className="surface-card p-4 rounded-2xl space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-amber-600 dark:text-[#D4AF37]" />
+              <h3 className="text-xs font-heading font-bold uppercase tracking-wider text-slate-700 dark:text-[#E2E8F0]">
+                Gastos de trabajo / reembolsables ({periodSummary.label})
+              </h3>
+            </div>
+            <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+              Excluidos de ingresos/gastos reales
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06]">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Gastos de trabajo
+              </span>
+              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+                {formatMoneyCOP(activePeriodMetrics.reimbursementsSummary.reimbursableExpensesTotal)}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06]">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Reembolsado (no-ingreso)
+              </span>
+              <span className="font-heading font-bold text-[#10B981]">
+                {formatMoneyCOP(activePeriodMetrics.reimbursementsSummary.reimbursementsRecoveredTotal)}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06]">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Pendiente por reembolsar
+              </span>
+              <span className="font-heading font-bold text-amber-600 dark:text-[#D4AF37]">
+                {formatMoneyCOP(activePeriodMetrics.reimbursementsSummary.pendingReimbursement)}
+              </span>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F19]/60 border border-slate-200/70 dark:border-white/[0.06]">
+              <span className="text-[11px] text-slate-500 dark:text-[#94A3B8] block">
+                Disponible neto tras trabajo
+              </span>
+              <span className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+                {formatMoneyCOP(activePeriodMetrics.reimbursementsSummary.leftoverAfterPendingWork)}
+              </span>
             </div>
           </div>
         </div>

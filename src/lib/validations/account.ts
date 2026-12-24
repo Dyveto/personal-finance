@@ -41,6 +41,20 @@ export const StandardAccountSchema = z.object({
   management_fee_type: z.null().optional(),
 });
 
+export const CreditCardInterestModeSchema = z.enum(
+  ["none", "fixed_rate", "variable_ea", "manual_per_statement"],
+  {
+    message: "Modalidad de interés inválida",
+  }
+);
+
+export const DeclaredInterestRateSchema = z
+  .number()
+  .min(0, "La tasa de interés no puede ser negativa")
+  .max(200, "La tasa de interés no puede superar el 200%")
+  .nullable()
+  .optional();
+
 /**
  * Esquema para tarjetas de crédito al momento de creación.
  */
@@ -60,6 +74,8 @@ export const CreditCardAccountSchema = z.object({
   payment_due_day: DayOfMonthSchema,
   management_fee: NonNegativeMoneySchema.default(0),
   management_fee_type: ManagementFeeTypeSchema.default("exempt"),
+  interest_mode: CreditCardInterestModeSchema.default("none").optional(),
+  declared_interest_rate: DeclaredInterestRateSchema,
 });
 
 /**
@@ -122,6 +138,8 @@ export const UpdateCreditCardAccountSchema = z.object({
   payment_due_day: DayOfMonthSchema.optional(),
   management_fee: NonNegativeMoneySchema.optional(),
   management_fee_type: ManagementFeeTypeSchema.optional(),
+  interest_mode: CreditCardInterestModeSchema.optional(),
+  declared_interest_rate: DeclaredInterestRateSchema,
 });
 
 /**

@@ -4,12 +4,19 @@ import * as path from "path";
 import { viewport } from "@/app/layout";
 
 describe("Mobile Viewport, UX & Touch Framing Verification", () => {
-  it("enforces stable mobile viewport with no unintended auto-zoom", () => {
+  it("enforces accessible mobile viewport without blocking manual user zoom", () => {
     expect(viewport.width).toBe("device-width");
     expect(viewport.initialScale).toBe(1);
-    expect(viewport.maximumScale).toBe(1);
-    expect(viewport.userScalable).toBe(false);
+    expect(viewport.maximumScale).toBeUndefined();
+    expect(viewport.userScalable).toBeUndefined();
     expect(viewport.viewportFit).toBe("cover");
+  });
+
+  it("ensures SelectTrigger uses >= 16px (text-base) on mobile to prevent auto-zoom", () => {
+    const selectPath = path.resolve(__dirname, "../../src/components/ui/select.tsx");
+    const selectContent = fs.readFileSync(selectPath, "utf-8");
+
+    expect(selectContent).toContain("text-base md:text-sm");
   });
 
   it("configures strict overflow-x and overscroll rules in globals.css", () => {
@@ -52,5 +59,57 @@ describe("Mobile Viewport, UX & Touch Framing Verification", () => {
 
     expect(shellContent).toContain("overflow-x-hidden");
     expect(shellContent).toContain("max-w-full");
+    expect(shellContent).toContain("min-w-0");
+  });
+
+  it("ensures DialogContent bounds mobile dimensions and cleans up residual body/html locks", () => {
+    const dialogPath = path.resolve(__dirname, "../../src/components/ui/dialog.tsx");
+    const dialogContent = fs.readFileSync(dialogPath, "utf-8");
+
+    expect(dialogContent).toContain("max-h-[92dvh]");
+    expect(dialogContent).toContain("w-[calc(100vw-1.5rem)]");
+    expect(dialogContent).toContain('aria-label="Cerrar ventana"');
+    expect(dialogContent).toContain('document.body.style.pointerEvents === "none"');
+    expect(dialogContent).toContain('document.body.style.overflow === "hidden"');
+    expect(dialogContent).toContain('document.documentElement.style.pointerEvents === "none"');
+    expect(dialogContent).toContain('document.documentElement.style.overflow === "hidden"');
+  });
+
+  it("ensures AccountForm uses bounded flex layout with scrollable body and fixed footer", () => {
+    const formPath = path.resolve(
+      __dirname,
+      "../../src/features/accounts/components/AccountForm.tsx"
+    );
+    const formContent = fs.readFileSync(formPath, "utf-8");
+
+    expect(formContent).toContain("flex flex-col flex-1 min-h-0 overflow-hidden");
+    expect(formContent).toContain("flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y");
+    expect(formContent).toContain("shrink-0 flex items-center justify-end");
+    expect(formContent).toContain("text-base md:text-xs");
+  });
+
+  it("ensures account and credit card edit modals stay bounded and clear edit state on close", () => {
+    const accountsPath = path.resolve(
+      __dirname,
+      "../../src/features/accounts/components/AccountsClientView.tsx"
+    );
+    const cardsPath = path.resolve(
+      __dirname,
+      "../../src/features/credit-cards/components/CreditCardsClientView.tsx"
+    );
+    const accountsContent = fs.readFileSync(accountsPath, "utf-8");
+    const cardsContent = fs.readFileSync(cardsPath, "utf-8");
+
+    for (const content of [accountsContent, cardsContent]) {
+      expect(content).toContain("max-h-[92dvh]");
+      expect(content).toContain("w-[calc(100vw-1.5rem)]");
+      expect(content).toContain("flex flex-col gap-0 overflow-hidden p-0");
+      expect(content).toContain("shrink-0 px-5 pt-5 pb-3 pr-12");
+    }
+
+    expect(accountsContent).toContain("if (!open) setEditingAccount(null)");
+    expect(accountsContent).toContain("onCancel={() => setEditingAccount(null)}");
+    expect(cardsContent).toContain("!open && setEditingCard(null)");
+    expect(cardsContent).toContain("onCancel={() => setEditingCard(null)}");
   });
 });

@@ -16,7 +16,7 @@ export function calculateFourPerThousand(
   isTaxed: boolean = true,
   transactionType: string = "expense"
 ): string {
-  if (!isTaxed || transactionType !== "expense") {
+  if (!isTaxed || (transactionType !== "expense" && transactionType !== "transfer")) {
     return "0.00";
   }
 
@@ -59,6 +59,9 @@ export function breakdownFourPerThousand(
     baseAmount: baseStr,
     fourPerThousand: feeStr,
     totalAmount: totalStr,
-    isTaxed: isTaxed && transactionType === "expense" && feeStr !== "0.00",
+    isTaxed:
+      isTaxed &&
+      (transactionType === "expense" || transactionType === "transfer") &&
+      feeStr !== "0.00",
   };
 }

@@ -17,6 +17,7 @@ import type { AccountRow } from "@/features/accounts/actions/account-actions";
 import type { CategoryRow } from "@/features/categories/actions/category-actions";
 import {
   parseSmsTransaction,
+  type ReceiptInputMode,
   type SmsParseResult,
 } from "@/lib/sms-transaction-parser";
 import {
@@ -45,6 +46,7 @@ export function SmsTransactionModal({
   onSuccess,
 }: SmsTransactionModalProps) {
   const [step, setStep] = useState<1 | 2>(1);
+  const [inputMode] = useState<ReceiptInputMode>("text");
   const [rawText, setRawText] = useState("");
   const [includeSmsInNotes, setIncludeSmsInNotes] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -94,7 +96,7 @@ export function SmsTransactionModal({
             <DialogHeader>
               <div className="flex items-center justify-between gap-2">
                 <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC] text-lg md:text-xl">
-                  SMS de nueva transacción
+                  Comprobante o SMS de transacción
                 </DialogTitle>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] border border-amber-500/25 transition-transform duration-200 hover:scale-105 motion-reduce:transform-none">
                   <Sparkles className="w-3 h-3 text-amber-600 dark:text-[#D4AF37]" />
@@ -102,7 +104,7 @@ export function SmsTransactionModal({
                 </span>
               </div>
               <DialogDescription className="text-xs text-slate-500 dark:text-[#94A3B8] mt-1">
-                Pega el texto del SMS o notificación bancaria para extraer automáticamente los datos del movimiento.
+                Pega el texto del SMS, comprobante copiado o notificación (Bancolombia, Nequi, BBVA, Davivienda, Nu) para extraer los datos automáticamente.
               </DialogDescription>
 
               {/* Barra de progreso al 50% */}
@@ -116,6 +118,17 @@ export function SmsTransactionModal({
                 <div className="h-1.5 w-full bg-slate-100 dark:bg-white/[0.08] rounded-full overflow-hidden">
                   <div className="h-full bg-amber-500 dark:bg-[#D4AF37] transition-all duration-300 ease-out motion-reduce:transition-none w-1/2" />
                 </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] border border-amber-500/25">
+                  {inputMode === "sms" ? "SMS" : "SMS / Texto pegado"}
+                </span>
+                <span
+                  title="Base lista para habilitar lectura automática de imágenes en una próxima fase"
+                  className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-white/[0.05] text-slate-400 dark:text-[#64748B] border border-slate-200 dark:border-white/[0.06] cursor-not-allowed"
+                >
+                  Captura / OCR (Próximamente)
+                </span>
               </div>
             </DialogHeader>
 
@@ -235,6 +248,15 @@ export function SmsTransactionModal({
                   <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/[0.08]">
                     <Building2 className="w-3 h-3 text-slate-400" />
                     {parseResult.detectedBank}
+                    {parseResult.detectedFormat && parseResult.detectedFormat !== "unknown"
+                      ? ` · ${
+                          parseResult.detectedFormat === "receipt"
+                            ? "Comprobante"
+                            : parseResult.detectedFormat === "notification"
+                              ? "Notificación"
+                              : "SMS"
+                        }`
+                      : ""}
                   </span>
                 )}
                 {parseResult?.accountMatched ? (

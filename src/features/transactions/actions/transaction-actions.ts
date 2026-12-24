@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/server";
 import {
   CreateTransactionSchema,
@@ -11,12 +12,24 @@ import {
   type CreateInstallmentPurchaseInput,
   type UpdateTransactionInput,
 } from "@/lib/validations/finance";
-import { addMoney, subtractMoney, splitInstallments, roundMoney } from "@/lib/finance/money";
+import { addMoney, subtractMoney, splitInstallments, roundMoney, compareMoney } from "@/lib/finance/money";
 import { calculateFourPerThousand } from "@/lib/finance/four-per-thousand";
+import { evaluateInstallmentDateCoherence } from "@/lib/finance/projections";
 import type { Database } from "@/types/database.types";
 import type { ActionResult } from "@/types/actions";
 
-export type TransactionRow = Database["public"]["Tables"]["transactions"]["Row"];
+export interface TransactionCategorySummary {
+  id: string;
+  name: string;
+  icon?: string | null;
+  color?: string | null;
+  category_type?: "income" | "expense";
+}
+
+export type TransactionRow = Database["public"]["Tables"]["transactions"]["Row"] & {
+  category_ids?: string[];
+  categories?: TransactionCategorySummary[];
+};
 
 export interface ListTransactionsFilter {
   accountId?: string;
@@ -44,6 +57,19 @@ export async function listTransactions(
       return { success: false, error: "Unauthorized: User is not authenticated" };
     }
 
+    let pivotMatchedTxIds: string[] | null = null;
+    if (filters.categoryId) {
+      const { data: pivotMatches, error: pivotFilterErr } = await supabase
+        .from("transaction_categories")
+        .select("transaction_id")
+        .eq("user_id", user.id)
+        .eq("category_id", filters.categoryId);
+
+      if (!pivotFilterErr && pivotMatches && pivotMatches.length > 0) {
+        pivotMatchedTxIds = pivotMatches.map((m) => m.transaction_id);
+      }
+    }
+
     let query = supabase
       .from("transactions")
       .select("*")
@@ -55,7 +81,13 @@ export async function listTransactions(
     }
 
     if (filters.categoryId) {
-      query = query.eq("category_id", filters.categoryId);
+      if (pivotMatchedTxIds && pivotMatchedTxIds.length > 0) {
+        query = query.or(
+          `category_id.eq.${filters.categoryId},id.in.(${pivotMatchedTxIds.join(",")})`
+        );
+      } else {
+        query = query.eq("category_id", filters.categoryId);
+      }
     }
 
     if (filters.startDate) {
@@ -76,7 +108,70 @@ export async function listTransactions(
       return { success: false, error: `Database error: ${error.message}` };
     }
 
-    return { success: true, data: transactions || [] };
+    const txRows = transactions || [];
+    if (txRows.length === 0) {
+      return { success: true, data: [] };
+    }
+
+    // Hidratar categorías múltiples sin multiplicar filas ni alterar montos
+    const txIds = txRows.map((t) => t.id);
+    const { data: pivotData, error: pivotError } = await supabase
+      .from("transaction_categories")
+      .select("transaction_id, category_id, created_at, categories(id, name, icon, color, category_type)")
+      .eq("user_id", user.id)
+      .in("transaction_id", txIds)
+      .order("created_at", { ascending: true });
+
+    if (pivotError || !pivotData) {
+      return {
+        success: true,
+        data: txRows.map((t) => ({
+          ...t,
+          category_ids: t.category_id ? [t.category_id] : [],
+        })),
+      };
+    }
+
+    const categoriesByTxId = new Map<string, TransactionCategorySummary[]>();
+    for (const row of pivotData) {
+      const catRel = (
+        row as unknown as {
+          categories?: TransactionCategorySummary | TransactionCategorySummary[] | null;
+        }
+      ).categories;
+      const catObj = Array.isArray(catRel) ? catRel[0] : catRel;
+      if (!catObj) continue;
+
+      const list = categoriesByTxId.get(row.transaction_id) ?? [];
+      if (!list.some((c) => c.id === catObj.id)) {
+        list.push(catObj);
+      }
+      categoriesByTxId.set(row.transaction_id, list);
+    }
+
+    const hydratedTransactions: TransactionRow[] = txRows.map((tx) => {
+      const rawList = categoriesByTxId.get(tx.id) ?? [];
+      // Ordenar poniendo la categoría principal (transactions.category_id) primero
+      const orderedList = [...rawList].sort((a, b) => {
+        if (a.id === tx.category_id) return -1;
+        if (b.id === tx.category_id) return 1;
+        return 0;
+      });
+      const orderedIds =
+        orderedList.length > 0
+          ? orderedList.map((c) => c.id)
+          : tx.category_id
+            ? [tx.category_id]
+            : [];
+
+      return {
+        ...tx,
+        category_ids: orderedIds,
+        categories: orderedList,
+      };
+    });
+
+    return { success: true, data: hydratedTransactions };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error while fetching transactions";
     return { success: false, error: message };
@@ -174,6 +269,132 @@ async function resolveCategoryId(
 }
 
 /**
+ * Resuelve y valida ownership + tipo de múltiples categorías (deduplicadas),
+ * manteniendo compatibilidad con single-category cuando solo se envía category_id o new_category_name.
+ */
+async function resolveMultipleCategories(
+  supabase: ReturnType<typeof createClient>,
+  userId: string,
+  options: {
+    categoryId?: string | null;
+    categoryIds?: string[];
+    newCategoryName?: string | null;
+    transactionType: "income" | "expense";
+  }
+): Promise<
+  | { success: true; primaryCategoryId: string; categoryIds: string[]; hasExplicitMulti: boolean }
+  | { success: false; error: string }
+> {
+  const { categoryId, categoryIds, newCategoryName, transactionType } = options;
+
+  // Compatibilidad exacta con flujo clásico de 1 categoría si no se envió categoryIds
+  if (!categoryIds || categoryIds.length === 0) {
+    const singleRes = await resolveCategoryId(
+      supabase,
+      userId,
+      categoryId,
+      newCategoryName,
+      transactionType
+    );
+    if (!singleRes.success) return singleRes;
+    return {
+      success: true,
+      primaryCategoryId: singleRes.categoryId,
+      categoryIds: [singleRes.categoryId],
+      hasExplicitMulti: false,
+    };
+  }
+
+  // Deduplicar preservando orden (categoryId primero si también fue enviado)
+  const orderedSeed = categoryId ? [categoryId, ...categoryIds] : [...categoryIds];
+  const uniqueIds = Array.from(new Set(orderedSeed));
+
+  // Si además se indicó nueva categoría al vuelo, crearla/resolverla primero
+  let createdCategoryId: string | null = null;
+  if (newCategoryName && newCategoryName.trim()) {
+    const newRes = await resolveCategoryId(supabase, userId, null, newCategoryName, transactionType);
+    if (!newRes.success) return newRes;
+    createdCategoryId = newRes.categoryId;
+  }
+
+  if (uniqueIds.length > 0) {
+    const { data: foundCategories, error: catErr } = await supabase
+      .from("categories")
+      .select("id, category_type, is_active")
+      .eq("user_id", userId)
+      .in("id", uniqueIds);
+
+    if (catErr || !foundCategories || foundCategories.length !== uniqueIds.length) {
+      return {
+        success: false,
+        error: "Una o más categorías seleccionadas no existen o no pertenecen al usuario",
+      };
+    }
+
+    const wrongType = foundCategories.find((c) => c.category_type !== transactionType);
+    if (wrongType) {
+      return {
+        success: false,
+        error: `Category type '${wrongType.category_type}' does not match transaction type '${transactionType}'`,
+      };
+    }
+  }
+
+  const finalIds = createdCategoryId
+    ? Array.from(new Set([...uniqueIds, createdCategoryId]))
+    : uniqueIds;
+
+  return {
+    success: true,
+    primaryCategoryId: finalIds[0],
+    categoryIds: finalIds,
+    hasExplicitMulti: true,
+  };
+}
+
+/**
+ * Sincroniza la tabla pivote transaction_categories para una transacción del usuario autenticado.
+ */
+async function syncTransactionCategoriesPivot(
+  supabase: ReturnType<typeof createClient>,
+  userId: string,
+  transactionId: string,
+  categoryIds: string[]
+): Promise<{ success: true } | { success: false; error: string }> {
+  const { error: deleteErr } = await supabase
+    .from("transaction_categories")
+    .delete()
+    .eq("transaction_id", transactionId)
+    .eq("user_id", userId);
+
+  if (deleteErr) {
+    return {
+      success: false,
+      error: `Error sincronizando categorías de la transacción: ${deleteErr.message}`,
+    };
+  }
+
+  const rows = categoryIds.map((categoryId) => ({
+    transaction_id: transactionId,
+    category_id: categoryId,
+    user_id: userId,
+  }));
+
+  const { error: upsertErr } = await supabase
+    .from("transaction_categories")
+    .upsert(rows, { onConflict: "transaction_id,category_id" });
+
+  if (upsertErr) {
+    return {
+      success: false,
+      error: `Error guardando categorías de la transacción: ${upsertErr.message}`,
+    };
+  }
+
+  return { success: true };
+}
+
+/**
  * Registra una transacción estándar (Ingreso o Gasto) verificando propiedad de cuenta y categoría,
  * y actualizando el balance correspondiente con precisión decimal exacta.
  *
@@ -221,34 +442,96 @@ export async function createTransaction(
       return { success: false, error: "Cannot register transactions on an inactive account" };
     }
 
-    // Regla de negocio: No se pueden registrar ingresos en tarjetas de crédito
-    if (account.account_type === "credit_card" && validated.transaction_type === "income") {
+    // Regla de negocio: No se pueden registrar ingresos ni transferencias salientes en tarjetas de crédito
+    if (
+      account.account_type === "credit_card" &&
+      (validated.transaction_type === "income" || validated.transaction_type === "transfer")
+    ) {
       return {
         success: false,
-        error: "Income transactions cannot be registered against a credit card account",
+        error:
+          validated.transaction_type === "transfer"
+            ? "Las transferencias entre cuentas no pueden originarse desde una tarjeta de crédito"
+            : "Income transactions cannot be registered against a credit card account",
       };
     }
 
-    // 2. Validar y resolver la categoría (existente o creada al vuelo de forma transparente)
-    const categoryResolution = await resolveCategoryId(
-      supabase,
-      user.id,
-      validated.category_id,
-      validated.new_category_name,
-      validated.transaction_type
+    // 1b. Si es transferencia, validar cuenta destino perteneciente al mismo usuario
+    let destinationAccount: {
+      id: string;
+      account_type: string;
+      current_balance: number;
+      is_active: boolean;
+    } | null = null;
+
+    if (validated.transaction_type === "transfer") {
+      if (!validated.destination_account_id || validated.destination_account_id === validated.account_id) {
+        return {
+          success: false,
+          error: "Debes seleccionar una cuenta destino válida y distinta a la cuenta origen",
+        };
+      }
+
+      const { data: destAcc, error: destError } = await supabase
+        .from("accounts")
+        .select("id, account_type, current_balance, is_active")
+        .eq("id", validated.destination_account_id)
+        .eq("user_id", user.id)
+        .single();
+
+      if (destError || !destAcc) {
+        return {
+          success: false,
+          error: "La cuenta destino no existe o no pertenece al usuario autenticado",
+        };
+      }
+
+      if (!destAcc.is_active) {
+        return { success: false, error: "La cuenta destino está inactiva" };
+      }
+
+      destinationAccount = destAcc;
+    }
+
+    // 2. Validar y resolver categoría(s) (existente(s) o creada al vuelo de forma transparente)
+    const categoryLookupType: "income" | "expense" =
+      validated.transaction_type === "transfer" ? "expense" : validated.transaction_type;
+    const hasExplicitCategoryInput = Boolean(
+      validated.category_id ||
+        (validated.categoryIds && validated.categoryIds.length > 0) ||
+        validated.new_category_name
     );
+
+    const categoryResolution =
+      validated.transaction_type === "transfer" && !hasExplicitCategoryInput
+        ? await resolveCategoryId(supabase, user.id, null, "Transferencias", "expense")
+        : await resolveMultipleCategories(supabase, user.id, {
+            categoryId: validated.category_id,
+            categoryIds: validated.categoryIds,
+            newCategoryName: validated.new_category_name,
+            transactionType: categoryLookupType,
+          });
 
     if (!categoryResolution.success) {
       return { success: false, error: categoryResolution.error };
     }
 
-    const resolvedCategoryId = categoryResolution.categoryId;
+    const resolvedCategoryId =
+      "primaryCategoryId" in categoryResolution
+        ? categoryResolution.primaryCategoryId
+        : categoryResolution.categoryId;
+    const resolvedCategoryIdsList =
+      "categoryIds" in categoryResolution
+        ? categoryResolution.categoryIds
+        : [resolvedCategoryId];
+    const hasExplicitMulti =
+      "hasExplicitMulti" in categoryResolution ? categoryResolution.hasExplicitMulti : false;
 
     // 3. Evaluar cálculo de 4x1000 si la cuenta es de tipo banco y está gravada
     const isGmfTaxed = Boolean(
       account.account_type === "bank" &&
       account.has_four_per_thousand &&
-      validated.transaction_type === "expense"
+      (validated.transaction_type === "expense" || validated.transaction_type === "transfer")
     );
     const gmfFeeStr = calculateFourPerThousand(validated.amount, isGmfTaxed, validated.transaction_type);
     const gmfFeeNum = parseFloat(gmfFeeStr);
@@ -258,6 +541,17 @@ export async function createTransaction(
     const currentBalanceStr = roundMoney(account.current_balance);
     const baseAmountStr = roundMoney(validated.amount);
     const totalDebitStr = hasGmfApplied ? addMoney(baseAmountStr, gmfFeeStr) : baseAmountStr;
+
+    if (
+      validated.transaction_type === "transfer" &&
+      compareMoney(currentBalanceStr, totalDebitStr) < 0
+    ) {
+      return {
+        success: false,
+        error: `Saldo insuficiente en la cuenta origen. Requerido: $${totalDebitStr} COP (incluye $${gmfFeeStr} de 4x1000). Disponible: $${currentBalanceStr} COP.`,
+      };
+    }
+
     let newBalanceStr: string;
 
     if (account.account_type === "credit_card") {
@@ -265,7 +559,7 @@ export async function createTransaction(
       newBalanceStr = addMoney(currentBalanceStr, totalDebitStr);
     } else {
       // En cuentas bancarias o efectivo:
-      // Ingreso incrementa el dinero disponible, gasto lo reduce
+      // Ingreso incrementa el dinero disponible; gasto o transferencia saliente lo reduce
       newBalanceStr =
         validated.transaction_type === "income"
           ? addMoney(currentBalanceStr, totalDebitStr)
@@ -278,6 +572,9 @@ export async function createTransaction(
     const insertPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
       user_id: user.id,
       account_id: validated.account_id,
+      ...(validated.transaction_type === "transfer" && destinationAccount
+        ? { destination_account_id: destinationAccount.id }
+        : {}),
       category_id: resolvedCategoryId,
       description: validated.description,
       amount: parseFloat(totalDebitStr),
@@ -287,6 +584,8 @@ export async function createTransaction(
       installment_count: validated.installment_count,
       four_per_thousand_amount: hasGmfApplied ? gmfFeeNum : null,
       is_four_per_thousand_applied: hasGmfApplied,
+      ...(validated.is_reimbursement ? { is_reimbursement: true } : {}),
+      ...(validated.is_loan_principal ? { is_loan_principal: true } : {}),
       notes: validated.notes ?? null,
     };
 
@@ -300,7 +599,19 @@ export async function createTransaction(
       return { success: false, error: `Failed to insert transaction: ${insertError.message}` };
     }
 
-    // 5. Actualizar el balance actual de la cuenta
+    if (hasExplicitMulti) {
+      const pivotSync = await syncTransactionCategoriesPivot(
+        supabase,
+        user.id,
+        insertedTransaction.id,
+        resolvedCategoryIdsList
+      );
+      if (!pivotSync.success) {
+        return { success: false, error: pivotSync.error };
+      }
+    }
+
+    // 5. Actualizar el balance actual de la cuenta origen (y destino si es transferencia)
     const { error: updateBalanceError } = await supabase
       .from("accounts")
       .update({ current_balance: newBalanceNum })
@@ -315,6 +626,36 @@ export async function createTransaction(
       };
     }
 
+    if (validated.transaction_type === "transfer" && destinationAccount) {
+      const destCurrentStr = roundMoney(destinationAccount.current_balance);
+      const destNewStr =
+        destinationAccount.account_type === "credit_card"
+          ? (() => {
+              const reduced = subtractMoney(destCurrentStr, baseAmountStr);
+              return parseFloat(reduced) < 0 ? "0.00" : reduced;
+            })()
+          : addMoney(destCurrentStr, baseAmountStr);
+
+      const { error: destUpdateError } = await supabase
+        .from("accounts")
+        .update({ current_balance: parseFloat(destNewStr) })
+        .eq("id", destinationAccount.id)
+        .eq("user_id", user.id);
+
+      if (destUpdateError) {
+        // Compensar balance origen para evitar estado parcial
+        await supabase
+          .from("accounts")
+          .update({ current_balance: parseFloat(currentBalanceStr) })
+          .eq("id", account.id)
+          .eq("user_id", user.id);
+        return {
+          success: false,
+          error: `Transfer created, but failed to credit destination account: ${destUpdateError.message}`,
+        };
+      }
+    }
+
     try {
       revalidatePath("/transactions");
       revalidatePath("/accounts");
@@ -325,7 +666,13 @@ export async function createTransaction(
       console.warn("Non-critical: revalidatePath failed after createTransaction:", revalidateErr);
     }
 
-    return { success: true, data: insertedTransaction };
+    return {
+      success: true,
+      data: {
+        ...insertedTransaction,
+        category_ids: resolvedCategoryIdsList,
+      },
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error while creating transaction";
     return { success: false, error: message };
@@ -367,7 +714,7 @@ export async function createInstallmentPurchase(
     // 1. Validar que la cuenta pertenezca al usuario y sea de tipo 'credit_card'
     const { data: account, error: accountError } = await supabase
       .from("accounts")
-      .select("id, account_type, current_balance, credit_limit, is_active")
+      .select("id, account_type, current_balance, credit_limit, closing_day, payment_due_day, is_active")
       .eq("id", validated.account_id)
       .eq("user_id", user.id)
       .single();
@@ -387,31 +734,67 @@ export async function createInstallmentPurchase(
       return { success: false, error: "Credit card account is inactive" };
     }
 
-    // 2. Validar y resolver categoría para compra diferida (tipo gasto)
-    const categoryResolution = await resolveCategoryId(
-      supabase,
-      user.id,
-      validated.category_id,
-      validated.new_category_name,
-      "expense"
-    );
+    // 2. Validar y resolver categoría(s) para compra diferida (tipo gasto)
+    const categoryResolution = await resolveMultipleCategories(supabase, user.id, {
+      categoryId: validated.category_id,
+      categoryIds: validated.categoryIds,
+      newCategoryName: validated.new_category_name,
+      transactionType: "expense",
+    });
 
     if (!categoryResolution.success) {
       return { success: false, error: categoryResolution.error };
     }
 
-    const resolvedCategoryId = categoryResolution.categoryId;
+    const resolvedCategoryId = categoryResolution.primaryCategoryId;
 
     // 3. Calcular la división de cuotas con precisión decimal
     const amountStr = roundMoney(validated.amount);
     const installments = splitInstallments(amountStr, validated.installment_count);
+    const paidInstallmentsCount = validated.paid_installments_count ?? 0;
 
-    // 4. Actualizar balance de la tarjeta (suma total de la compra incrementa la deuda)
+    if (paidInstallmentsCount > 0 && paidInstallmentsCount >= validated.installment_count) {
+      return {
+        success: false,
+        error: "Las cuotas previas pagadas deben ser estrictamente menores al total de cuotas.",
+      };
+    }
+
+    if (paidInstallmentsCount > 0) {
+      const closingDay = (account as { closing_day?: number | null }).closing_day ?? 15;
+      const paymentDueDay = (account as { payment_due_day?: number | null }).payment_due_day ?? 5;
+      const coherence = evaluateInstallmentDateCoherence({
+        transactionDate: validated.transaction_date,
+        closingDay,
+        paymentDueDay,
+        totalInstallments: validated.installment_count,
+        paidInstallmentsCount,
+      });
+
+      if (coherence.isFuturePurchaseWithPaid && coherence.warning) {
+        return {
+          success: false,
+          error: coherence.warning,
+        };
+      }
+
+      if (!coherence.isCoherent && coherence.warning) {
+        console.warn("[InstallmentDateCoherence]", coherence.warning);
+      }
+    }
+
+    let historicalPaidStr = "0.00";
+    for (let i = 0; i < paidInstallmentsCount; i++) {
+      historicalPaidStr = addMoney(historicalPaidStr, installments[i]);
+    }
+    const pendingDebtStr = subtractMoney(amountStr, historicalPaidStr);
+
+    // 4. Actualizar balance de la tarjeta (únicamente con el saldo pendiente real, sin inflar con cuotas históricas)
     const currentBalanceStr = roundMoney(account.current_balance);
-    const newBalanceStr = addMoney(currentBalanceStr, amountStr);
+    const newBalanceStr = addMoney(currentBalanceStr, pendingDebtStr);
     const newBalanceNum = parseFloat(newBalanceStr);
 
-    // 5. Insertar la transacción (almacenada como 1 registro con is_installment y installment_count)
+    // 5. Insertar la transacción (almacenada como 1 registro con trazabilidad de cuotas previas)
     const insertPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
       user_id: user.id,
       account_id: validated.account_id,
@@ -422,6 +805,9 @@ export async function createInstallmentPurchase(
       transaction_date: validated.transaction_date,
       is_installment: validated.installment_count > 1,
       installment_count: validated.installment_count,
+      paid_installments_count: paidInstallmentsCount,
+      historical_paid_amount: parseFloat(historicalPaidStr),
+      is_already_started: paidInstallmentsCount > 0,
       notes: validated.notes ?? null,
     };
 
@@ -433,6 +819,18 @@ export async function createInstallmentPurchase(
 
     if (insertError) {
       return { success: false, error: `Failed to insert installment transaction: ${insertError.message}` };
+    }
+
+    if (categoryResolution.hasExplicitMulti) {
+      const pivotSync = await syncTransactionCategoriesPivot(
+        supabase,
+        user.id,
+        insertedTransaction.id,
+        categoryResolution.categoryIds
+      );
+      if (!pivotSync.success) {
+        return { success: false, error: pivotSync.error };
+      }
     }
 
     // 6. Actualizar el balance de la tarjeta de crédito
@@ -526,143 +924,432 @@ export async function updateTransaction(
     const targetType = validated.transaction_type ?? existingTx.transaction_type;
     const targetAccountId = validated.account_id ?? existingTx.account_id;
 
-    // 2. Si se actualiza la categoría o se introduce una nueva categoría al vuelo
+    // 2. Si se actualiza la(s) categoría(s) o se introduce una nueva categoría al vuelo
     let resolvedCategoryId = existingTx.category_id;
-    if (validated.new_category_name || validated.category_id || validated.transaction_type) {
-      const categoryResolution = await resolveCategoryId(
-        supabase,
-        user.id,
-        validated.category_id ?? (validated.new_category_name ? null : existingTx.category_id),
-        validated.new_category_name,
-        targetType
-      );
+    let resolvedCategoryIds: string[] | null = null;
+    if (
+      (validated.categoryIds && validated.categoryIds.length > 0) ||
+      validated.new_category_name ||
+      validated.category_id ||
+      validated.transaction_type
+    ) {
+      const categoryResolution = await resolveMultipleCategories(supabase, user.id, {
+        categoryId:
+          validated.category_id ??
+          (validated.new_category_name || (validated.categoryIds && validated.categoryIds.length > 0)
+            ? null
+            : existingTx.category_id),
+        categoryIds: validated.categoryIds,
+        newCategoryName: validated.new_category_name,
+        transactionType: targetType === "transfer" ? "expense" : targetType,
+      });
 
       if (!categoryResolution.success) {
         return { success: false, error: categoryResolution.error };
       }
 
-      resolvedCategoryId = categoryResolution.categoryId;
-    }
-
-    // 3. Si se transfiere a otra cuenta, validar la nueva cuenta
-    if (targetAccountId !== existingTx.account_id) {
-      const { data: targetAccount, error: accError } = await supabase
-        .from("accounts")
-        .select("id, account_type, is_active")
-        .eq("id", targetAccountId)
-        .eq("user_id", user.id)
-        .single();
-
-      if (accError || !targetAccount) {
-        return { success: false, error: "Target account not found or access denied" };
-      }
-
-      if (!targetAccount.is_active) {
-        return { success: false, error: "Target account is inactive" };
-      }
-
-      if (targetAccount.account_type === "credit_card" && targetType === "income") {
-        return { success: false, error: "Income transactions cannot be assigned to a credit card" };
+      resolvedCategoryId = categoryResolution.primaryCategoryId;
+      if (categoryResolution.hasExplicitMulti) {
+        resolvedCategoryIds = categoryResolution.categoryIds;
       }
     }
 
-    // 4. Preparar payload de actualización
-    const updatePayload: Database["public"]["Tables"]["transactions"]["Update"] = {
-      updated_at: new Date().toISOString(),
-    };
-
-    if (validated.description !== undefined) updatePayload.description = validated.description;
-    if (validated.amount !== undefined) updatePayload.amount = parseFloat(roundMoney(validated.amount));
-    if (validated.transaction_type !== undefined) updatePayload.transaction_type = validated.transaction_type;
-    if (validated.transaction_date !== undefined) updatePayload.transaction_date = validated.transaction_date;
-    if (validated.category_id !== undefined || validated.new_category_name !== undefined) {
-      updatePayload.category_id = resolvedCategoryId;
-    }
-    if (validated.account_id !== undefined) updatePayload.account_id = validated.account_id;
-    if (validated.notes !== undefined) updatePayload.notes = validated.notes;
-    if (validated.is_paid !== undefined) updatePayload.is_paid = validated.is_paid;
-    if (validated.installment_count !== undefined) {
-      updatePayload.installment_count = validated.installment_count;
-      updatePayload.is_installment = validated.installment_count > 1;
-    }
-    if (validated.four_per_thousand_amount !== undefined) {
-      updatePayload.four_per_thousand_amount = validated.four_per_thousand_amount;
-    }
-    if (validated.is_four_per_thousand_applied !== undefined) {
-      updatePayload.is_four_per_thousand_applied = validated.is_four_per_thousand_applied;
-    }
-
-    const { data: updatedTx, error: updateError } = await supabase
-      .from("transactions")
-      .update(updatePayload)
-      .eq("id", transactionId)
+    // 3. Validar la cuenta destino (y obtener has_four_per_thousand y saldo actual)
+    const { data: targetAccount, error: accError } = await supabase
+      .from("accounts")
+      .select("id, account_type, current_balance, is_active, has_four_per_thousand")
+      .eq("id", targetAccountId)
       .eq("user_id", user.id)
-      .select()
       .single();
 
-    if (updateError || !updatedTx) {
-      return { success: false, error: `Failed to update transaction: ${updateError?.message}` };
+    if (accError || !targetAccount) {
+      return { success: false, error: "Target account not found or access denied" };
     }
 
-    // 5. Ajustar balances de cuentas afectadas utilizando aritmética decimal
-    if (existingTx.account_id === targetAccountId) {
-      // Misma cuenta: revertir efecto anterior y aplicar efecto nuevo
-      const { data: account } = await supabase
+    if (targetAccountId !== existingTx.account_id && !targetAccount.is_active) {
+      return { success: false, error: "Target account is inactive" };
+    }
+
+    if (targetAccount.account_type === "credit_card" && (targetType === "income" || targetType === "transfer")) {
+      return {
+        success: false,
+        error:
+          targetType === "transfer"
+            ? "Outgoing transfer transactions cannot originate from a credit card"
+            : "Income transactions cannot be assigned to a credit card",
+      };
+    }
+
+    const targetDestinationAccountId =
+      targetType === "transfer"
+        ? validated.destination_account_id ?? existingTx.destination_account_id ?? null
+        : null;
+
+    let targetDestAccount: {
+      id: string;
+      account_type: string;
+      current_balance: number;
+      is_active: boolean;
+    } | null = null;
+
+    if (targetType === "transfer") {
+      if (!targetDestinationAccountId || targetDestinationAccountId === targetAccountId) {
+        return {
+          success: false,
+          error: "Debes seleccionar una cuenta destino válida y distinta a la cuenta origen",
+        };
+      }
+
+      const { data: destAcc, error: destAccErr } = await supabase
         .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", targetAccountId)
+        .select("id, account_type, current_balance, is_active")
+        .eq("id", targetDestinationAccountId)
         .eq("user_id", user.id)
         .single();
 
-      if (account) {
-        let currentBalStr = roundMoney(account.current_balance);
-        const oldAmountStr = roundMoney(existingTx.amount);
-        const newAmountStr = roundMoney(updatedTx.amount);
+      if (destAccErr || !destAcc) {
+        return { success: false, error: "Destination account not found or access denied" };
+      }
 
-        if (account.account_type === "credit_card") {
-          // Revertir efecto viejo (si era gasto no pagado)
+      if (!destAcc.is_active) {
+        return { success: false, error: "Destination account is inactive" };
+      }
+
+      targetDestAccount = destAcc;
+    }
+
+    // 4. Recalcular monto base, 4x1000 según la cuenta origen y monto total con Decimal.js (NUMERIC(12,2))
+    const oldGmfDec = existingTx.four_per_thousand_amount
+      ? new Decimal(roundMoney(existingTx.four_per_thousand_amount))
+      : new Decimal(0);
+    const oldGmfNum = oldGmfDec.toNumber();
+    const oldAmountDec = new Decimal(roundMoney(existingTx.amount));
+    const baseAmountStr =
+      validated.amount !== undefined
+        ? roundMoney(validated.amount)
+        : existingTx.is_four_per_thousand_applied && oldGmfDec.gt(0)
+          ? subtractMoney(roundMoney(existingTx.amount), oldGmfDec.toFixed(2))
+          : roundMoney(existingTx.amount);
+
+    const isGmfTaxed = Boolean(
+      targetAccount.account_type === "bank" &&
+        targetAccount.has_four_per_thousand &&
+        (targetType === "expense" || targetType === "transfer")
+    );
+    const gmfFeeStr = calculateFourPerThousand(baseAmountStr, isGmfTaxed, targetType);
+    const gmfFeeDec = new Decimal(gmfFeeStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const gmfFeeNum = gmfFeeDec.toNumber();
+    const hasGmfApplied = isGmfTaxed && gmfFeeDec.gt(0);
+    const totalAmountStr = hasGmfApplied ? addMoney(baseAmountStr, gmfFeeStr) : baseAmountStr;
+    const totalAmountDec = new Decimal(totalAmountStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+    // 4.1 Validación estricta de saldo suficiente en la cuenta origen para transferencias
+    //     (revierta previamente el efecto de la transacción anterior si involucra esta misma cuenta).
+    if (targetType === "transfer") {
+      let effectiveAvailableDec = new Decimal(roundMoney(targetAccount.current_balance));
+
+      if (existingTx.account_id === targetAccountId) {
+        if (existingTx.transaction_type === "income") {
+          effectiveAvailableDec = effectiveAvailableDec.minus(oldAmountDec);
+        } else {
+          // expense o transfer saliente: devolver total descontado (incluye oldGmf)
+          effectiveAvailableDec = effectiveAvailableDec.plus(oldAmountDec);
+        }
+      }
+
+      if (
+        existingTx.transaction_type === "transfer" &&
+        existingTx.destination_account_id === targetAccountId
+      ) {
+        // Caso intercambio A -> B a B -> A: revertir el abono neto previo en B antes de debitar como nuevo origen
+        const oldPrincipalDec =
+          existingTx.is_four_per_thousand_applied && oldGmfDec.gt(0)
+            ? Decimal.max(0, oldAmountDec.minus(oldGmfDec))
+            : oldAmountDec;
+        effectiveAvailableDec = effectiveAvailableDec.minus(oldPrincipalDec);
+      }
+
+      effectiveAvailableDec = effectiveAvailableDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+
+      if (effectiveAvailableDec.lt(totalAmountDec)) {
+        return {
+          success: false,
+          error: `Saldo insuficiente en la cuenta origen para esta transferencia. Disponible: $${effectiveAvailableDec.toFixed(2)} COP, requerido: $${totalAmountDec.toFixed(2)} COP${hasGmfApplied ? ` (incluye $${gmfFeeDec.toFixed(2)} COP de 4x1000)` : ""}.`,
+        };
+      }
+    }
+
+    const finalDescription = validated.description ?? existingTx.description;
+    const finalTransactionDate = validated.transaction_date ?? existingTx.transaction_date;
+    const finalInstallmentCount = validated.installment_count ?? existingTx.installment_count;
+    const finalIsInstallment = finalInstallmentCount > 1;
+    const finalIsPaid = validated.is_paid ?? existingTx.is_paid;
+    const finalNotes = validated.notes !== undefined ? validated.notes : existingTx.notes;
+    const finalGmfAmount =
+      validated.four_per_thousand_amount !== undefined
+        ? validated.four_per_thousand_amount
+        : hasGmfApplied
+          ? gmfFeeNum
+          : null;
+    const finalGmfApplied =
+      validated.is_four_per_thousand_applied !== undefined
+        ? validated.is_four_per_thousand_applied
+        : hasGmfApplied;
+    const finalAmountNum = totalAmountDec.toNumber();
+
+    let updatedTx: TransactionRow;
+
+    // 5. Ejecutar actualización atómica:
+    //    - Si la edición involucra una transferencia (anterior o nueva) con cambio estructural
+    //      en cuenta origen, cuenta destino, monto o tipo, en Supabase real (hasRpc) ejecutamos
+    //      reemplazo explícito tipo borrar-y-crear (DELETE + INSERT) sin mezclar con update_transaction_atomic.
+    //      Así los triggers AFTER DELETE / AFTER INSERT recalculan de forma limpia y determinista
+    //      tanto old_source/old_dest (revirtiendo old_amount + old_gmf y old_principal) como new_source/new_dest,
+    //      evitando conflictos si la RPC remota no está alineada.
+    const hasRpc = typeof (supabase as unknown as Record<string, unknown>).rpc === "function";
+    const isTransferInvolved =
+      existingTx.transaction_type === "transfer" || targetType === "transfer";
+    const hasTransferStructuralChange =
+      isTransferInvolved &&
+      (existingTx.account_id !== targetAccountId ||
+        (existingTx.destination_account_id ?? null) !== (targetDestinationAccountId ?? null) ||
+        !oldAmountDec.eq(totalAmountDec) ||
+        existingTx.transaction_type !== targetType);
+
+    if (hasRpc && hasTransferStructuralChange) {
+      // Respaldar categorías pivote antes de DELETE (ON DELETE CASCADE en transaction_categories)
+      let categoryIdsToRestore: string[] = resolvedCategoryIds ? [...resolvedCategoryIds] : [];
+      if (categoryIdsToRestore.length === 0) {
+        const { data: existingPivot } = await supabase
+          .from("transaction_categories")
+          .select("category_id")
+          .eq("transaction_id", transactionId)
+          .eq("user_id", user.id);
+
+        if (existingPivot && existingPivot.length > 0) {
+          categoryIdsToRestore = existingPivot.map((row) => row.category_id);
+        } else if (resolvedCategoryId) {
+          categoryIdsToRestore = [resolvedCategoryId];
+        }
+      }
+
+      // 1) Reversión exacta equivalente a deleteTransaction: DELETE dispara AFTER DELETE
+      //    recalculando old_source (devuelve old_amount = base + old_gmf) y old_dest (resta old_principal).
+      const { error: deleteErr } = await supabase
+        .from("transactions")
+        .delete()
+        .eq("id", transactionId)
+        .eq("user_id", user.id);
+
+      if (deleteErr) {
+        console.error("[updateTransaction] transfer delete failed:", deleteErr.message);
+        return {
+          success: false,
+          error: "No se pudo revertir la transferencia anterior para editarla. Intenta nuevamente.",
+        };
+      }
+
+      // 2) Aplicación equivalente a createTransaction: INSERT con el mismo id dispara AFTER INSERT
+      //    recalculando new_source (debita new_amount + new_gmf) y new_dest (acredita new_base).
+      const replacementPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
+        id: existingTx.id,
+        user_id: user.id,
+        account_id: targetAccountId,
+        destination_account_id: targetType === "transfer" ? targetDestinationAccountId : null,
+        category_id: resolvedCategoryId,
+        description: finalDescription,
+        amount: finalAmountNum,
+        transaction_type: targetType,
+        transaction_date: finalTransactionDate,
+        installment_count: finalInstallmentCount,
+        is_installment: finalIsInstallment,
+        is_paid: finalIsPaid,
+        four_per_thousand_amount: finalGmfAmount,
+        is_four_per_thousand_applied: finalGmfApplied,
+        is_reimbursement:
+          validated.is_reimbursement !== undefined
+            ? validated.is_reimbursement
+            : existingTx.is_reimbursement,
+        is_loan_principal:
+          validated.is_loan_principal !== undefined
+            ? validated.is_loan_principal
+            : existingTx.is_loan_principal,
+        notes: finalNotes ?? null,
+        created_at: existingTx.created_at,
+        updated_at: new Date().toISOString(),
+      };
+
+      const { data: recreatedTx, error: recreateErr } = await supabase
+        .from("transactions")
+        .insert(replacementPayload)
+        .select()
+        .single();
+
+      if (recreateErr || !recreatedTx) {
+        // Red de seguridad: restaurar la transacción original si falla el INSERT de reemplazo
+        const rollbackPayload: Database["public"]["Tables"]["transactions"]["Insert"] = {
+          id: existingTx.id,
+          user_id: existingTx.user_id,
+          account_id: existingTx.account_id,
+          destination_account_id: existingTx.destination_account_id,
+          category_id: existingTx.category_id,
+          description: existingTx.description,
+          amount: existingTx.amount,
+          transaction_type: existingTx.transaction_type,
+          transaction_date: existingTx.transaction_date,
+          installment_count: existingTx.installment_count,
+          is_installment: existingTx.is_installment,
+          is_paid: existingTx.is_paid,
+          four_per_thousand_amount: existingTx.four_per_thousand_amount,
+          is_four_per_thousand_applied: existingTx.is_four_per_thousand_applied,
+          is_reimbursement: existingTx.is_reimbursement,
+          is_loan_principal: existingTx.is_loan_principal,
+          notes: existingTx.notes,
+          created_at: existingTx.created_at,
+          updated_at: existingTx.updated_at,
+        };
+        await supabase.from("transactions").insert(rollbackPayload);
+        if (categoryIdsToRestore.length > 0) {
+          await syncTransactionCategoriesPivot(supabase, user.id, existingTx.id, categoryIdsToRestore);
+        }
+        console.error("[updateTransaction] transfer recreate failed:", recreateErr?.message || "Unknown insert error");
+        return {
+          success: false,
+          error: "No se pudo aplicar la nueva transferencia tras revertir la anterior. Se intentó restaurar el movimiento original.",
+        };
+      }
+
+      if (categoryIdsToRestore.length > 0 && (!resolvedCategoryIds || resolvedCategoryIds.length === 0)) {
+        resolvedCategoryIds = categoryIdsToRestore;
+      }
+
+      updatedTx = recreatedTx;
+    } else if (hasRpc) {
+      const { data: rpcTx, error: rpcError } = await supabase.rpc("update_transaction_atomic", {
+        p_transaction_id: transactionId,
+        p_account_id: targetAccountId,
+        p_category_id: resolvedCategoryId,
+        p_description: finalDescription,
+        p_amount: finalAmountNum,
+        p_transaction_type: targetType,
+        p_transaction_date: finalTransactionDate,
+        p_installment_count: finalInstallmentCount,
+        p_is_installment: finalIsInstallment,
+        p_is_paid: finalIsPaid,
+        p_four_per_thousand_amount: finalGmfAmount,
+        p_is_four_per_thousand_applied: finalGmfApplied,
+        p_notes: finalNotes ?? null,
+        p_destination_account_id: targetDestinationAccountId,
+      });
+
+      if (rpcError || !rpcTx) {
+        console.error("[updateTransaction] update_transaction_atomic failed:", rpcError?.message || "Unknown RPC error");
+        return {
+          success: false,
+          error: "No se pudo actualizar la transacción en este momento. Verifica los datos e intenta nuevamente.",
+        };
+      }
+
+      updatedTx = rpcTx;
+    } else {
+      // Fallback determinístico para entornos sin RPC (ej. pruebas unitarias con mocks de tablas)
+      const updatePayload: Database["public"]["Tables"]["transactions"]["Update"] = {
+        updated_at: new Date().toISOString(),
+        account_id: targetAccountId,
+        ...(targetType === "transfer" && targetDestinationAccountId
+          ? { destination_account_id: targetDestinationAccountId }
+          : existingTx.destination_account_id
+            ? { destination_account_id: null }
+            : {}),
+        category_id: resolvedCategoryId,
+        description: finalDescription,
+        amount: finalAmountNum,
+        transaction_type: targetType,
+        transaction_date: finalTransactionDate,
+        installment_count: finalInstallmentCount,
+        is_installment: finalIsInstallment,
+        is_paid: finalIsPaid,
+        four_per_thousand_amount: finalGmfAmount,
+        is_four_per_thousand_applied: finalGmfApplied,
+        ...(validated.is_reimbursement !== undefined
+          ? { is_reimbursement: validated.is_reimbursement }
+          : {}),
+        ...(validated.is_loan_principal !== undefined
+          ? { is_loan_principal: validated.is_loan_principal }
+          : {}),
+        notes: finalNotes,
+      };
+
+      const { data: directTx, error: updateError } = await supabase
+        .from("transactions")
+        .update(updatePayload)
+        .eq("id", transactionId)
+        .eq("user_id", user.id)
+        .select()
+        .single();
+
+      if (updateError || !directTx) {
+        return { success: false, error: `Failed to update transaction: ${updateError?.message}` };
+      }
+
+      updatedTx = directTx;
+
+      // Ajustar balances de cuentas afectadas utilizando aritmética decimal
+      const oldAmountStr = roundMoney(existingTx.amount);
+      const newAmountStr = roundMoney(updatedTx.amount);
+
+      if (existingTx.account_id === targetAccountId) {
+        // Misma cuenta: revertir efecto anterior y aplicar efecto nuevo
+        let currentBalStr = roundMoney(targetAccount.current_balance);
+
+        if (targetAccount.account_type === "credit_card") {
           if (existingTx.transaction_type === "expense" && !existingTx.is_paid) {
             currentBalStr = subtractMoney(currentBalStr, oldAmountStr);
           }
-          // Aplicar efecto nuevo (si es gasto no pagado)
           if (updatedTx.transaction_type === "expense" && !updatedTx.is_paid) {
             currentBalStr = addMoney(currentBalStr, newAmountStr);
           }
           if (parseFloat(currentBalStr) < 0) currentBalStr = "0.00";
         } else {
-          // Revertir efecto viejo en cuenta bancaria/efectivo
           currentBalStr =
             existingTx.transaction_type === "income"
               ? subtractMoney(currentBalStr, oldAmountStr)
               : addMoney(currentBalStr, oldAmountStr);
-          // Aplicar efecto nuevo
           currentBalStr =
             updatedTx.transaction_type === "income"
               ? addMoney(currentBalStr, newAmountStr)
               : subtractMoney(currentBalStr, newAmountStr);
         }
 
-        await supabase
+        const { error: accUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(currentBalStr),
             updated_at: new Date().toISOString(),
           })
-          .eq("id", account.id)
+          .eq("id", targetAccount.id)
           .eq("user_id", user.id);
-      }
-    } else {
-      // Revertir en cuenta original
-      const { data: oldAccount } = await supabase
-        .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", existingTx.account_id)
-        .eq("user_id", user.id)
-        .single();
 
-      if (oldAccount) {
+        if (accUpdateError) {
+          return {
+            success: false,
+            error: `Failed to update account balance: ${accUpdateError.message}`,
+          };
+        }
+      } else {
+        // Cambio de cuenta: 1) Revertir en cuenta original
+        const { data: oldAccount, error: oldAccFetchError } = await supabase
+          .from("accounts")
+          .select("id, account_type, current_balance")
+          .eq("id", existingTx.account_id)
+          .eq("user_id", user.id)
+          .single();
+
+        if (oldAccFetchError || !oldAccount) {
+          return { success: false, error: "Original account not found or access denied" };
+        }
+
         let oldBalStr = roundMoney(oldAccount.current_balance);
-        const oldAmountStr = roundMoney(existingTx.amount);
 
         if (oldAccount.account_type === "credit_card") {
           if (existingTx.transaction_type === "expense" && !existingTx.is_paid) {
@@ -676,7 +1363,7 @@ export async function updateTransaction(
               : addMoney(oldBalStr, oldAmountStr);
         }
 
-        await supabase
+        const { error: oldAccUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(oldBalStr),
@@ -684,21 +1371,18 @@ export async function updateTransaction(
           })
           .eq("id", oldAccount.id)
           .eq("user_id", user.id);
-      }
 
-      // Aplicar en nueva cuenta
-      const { data: newAccount } = await supabase
-        .from("accounts")
-        .select("id, account_type, current_balance")
-        .eq("id", targetAccountId)
-        .eq("user_id", user.id)
-        .single();
+        if (oldAccUpdateError) {
+          return {
+            success: false,
+            error: `Failed to revert original account balance: ${oldAccUpdateError.message}`,
+          };
+        }
 
-      if (newAccount) {
-        let newBalStr = roundMoney(newAccount.current_balance);
-        const newAmountStr = roundMoney(updatedTx.amount);
+        // 2) Aplicar en nueva cuenta
+        let newBalStr = roundMoney(targetAccount.current_balance);
 
-        if (newAccount.account_type === "credit_card") {
+        if (targetAccount.account_type === "credit_card") {
           if (updatedTx.transaction_type === "expense" && !updatedTx.is_paid) {
             newBalStr = addMoney(newBalStr, newAmountStr);
           }
@@ -709,14 +1393,92 @@ export async function updateTransaction(
               : subtractMoney(newBalStr, newAmountStr);
         }
 
-        await supabase
+        const { error: newAccUpdateError } = await supabase
           .from("accounts")
           .update({
             current_balance: parseFloat(newBalStr),
             updated_at: new Date().toISOString(),
           })
-          .eq("id", newAccount.id)
+          .eq("id", targetAccount.id)
           .eq("user_id", user.id);
+
+        if (newAccUpdateError) {
+          return {
+            success: false,
+            error: `Failed to update target account balance: ${newAccUpdateError.message}`,
+          };
+        }
+      }
+
+      // 3) Si involucró transferencia anterior o nueva, revertir destino anterior y acreditar destino nuevo
+      const oldDestId =
+        existingTx.transaction_type === "transfer" ? existingTx.destination_account_id ?? null : null;
+      const newDestId = targetType === "transfer" ? targetDestinationAccountId : null;
+      const oldPrincipalStr =
+        existingTx.is_four_per_thousand_applied && oldGmfNum > 0
+          ? subtractMoney(oldAmountStr, roundMoney(oldGmfNum))
+          : oldAmountStr;
+
+      if (oldDestId && oldDestId !== newDestId) {
+        const { data: oldDestAcc } = await supabase
+          .from("accounts")
+          .select("id, account_type, current_balance")
+          .eq("id", oldDestId)
+          .eq("user_id", user.id)
+          .single();
+
+        if (oldDestAcc) {
+          const revertedDestBal =
+            oldDestAcc.account_type === "credit_card"
+              ? addMoney(roundMoney(oldDestAcc.current_balance), oldPrincipalStr)
+              : subtractMoney(roundMoney(oldDestAcc.current_balance), oldPrincipalStr);
+          await supabase
+            .from("accounts")
+            .update({
+              current_balance: parseFloat(revertedDestBal),
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", oldDestAcc.id)
+            .eq("user_id", user.id);
+        }
+      }
+
+      if (newDestId && targetDestAccount) {
+        let destBalStr = roundMoney(targetDestAccount.current_balance);
+        if (oldDestId === newDestId) {
+          destBalStr =
+            targetDestAccount.account_type === "credit_card"
+              ? addMoney(destBalStr, oldPrincipalStr)
+              : subtractMoney(destBalStr, oldPrincipalStr);
+        }
+        destBalStr =
+          targetDestAccount.account_type === "credit_card"
+            ? (() => {
+                const reduced = subtractMoney(destBalStr, baseAmountStr);
+                return parseFloat(reduced) < 0 ? "0.00" : reduced;
+              })()
+            : addMoney(destBalStr, baseAmountStr);
+
+        await supabase
+          .from("accounts")
+          .update({
+            current_balance: parseFloat(destBalStr),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", targetDestAccount.id)
+          .eq("user_id", user.id);
+      }
+    }
+
+    if (resolvedCategoryIds && resolvedCategoryIds.length > 0) {
+      const pivotSync = await syncTransactionCategoriesPivot(
+        supabase,
+        user.id,
+        updatedTx.id,
+        resolvedCategoryIds
+      );
+      if (!pivotSync.success) {
+        return { success: false, error: pivotSync.error };
       }
     }
 
@@ -730,7 +1492,12 @@ export async function updateTransaction(
       console.warn("Non-critical: revalidatePath failed after updateTransaction:", revalidateErr);
     }
 
-    return { success: true, data: updatedTx };
+    return {
+      success: true,
+      data: resolvedCategoryIds
+        ? { ...updatedTx, category_ids: resolvedCategoryIds }
+        : updatedTx,
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error while updating transaction";
     return { success: false, error: message };
@@ -775,13 +1542,29 @@ export async function deleteTransaction(
       return { success: false, error: "Transaction not found or access denied" };
     }
 
-    // 2. Obtener la cuenta vinculada para actualizar su balance
+    // 2. Obtener la cuenta vinculada (y destino si es transferencia) para actualizar balances
     const { data: account } = await supabase
       .from("accounts")
       .select("id, account_type, current_balance")
       .eq("id", transaction.account_id)
       .eq("user_id", user.id)
       .single();
+
+    let destinationAccount: {
+      id: string;
+      account_type: string;
+      current_balance: number;
+    } | null = null;
+
+    if (transaction.transaction_type === "transfer" && transaction.destination_account_id) {
+      const { data: destAcc } = await supabase
+        .from("accounts")
+        .select("id, account_type, current_balance")
+        .eq("id", transaction.destination_account_id)
+        .eq("user_id", user.id)
+        .single();
+      destinationAccount = destAcc ?? null;
+    }
 
     // 3. Eliminar la transacción
     const { error: deleteError } = await supabase
@@ -794,7 +1577,7 @@ export async function deleteTransaction(
       return { success: false, error: `Failed to delete transaction: ${deleteError.message}` };
     }
 
-    // 4. Recalcular y actualizar balance de la cuenta afectada
+    // 4. Recalcular y actualizar balance de la cuenta afectada (y destino si fue transferencia)
     if (account) {
       const currentBalStr = roundMoney(account.current_balance);
       const amountStr = roundMoney(transaction.amount);
@@ -811,7 +1594,7 @@ export async function deleteTransaction(
       } else {
         // En cuentas de efectivo/banco:
         // Eliminar un ingreso reduce el saldo disponible.
-        // Eliminar un gasto restaura el dinero disponible.
+        // Eliminar un gasto o transferencia saliente restaura el dinero disponible (incluyendo 4x1000).
         newBalanceStr =
           transaction.transaction_type === "income"
             ? subtractMoney(currentBalStr, amountStr)
@@ -825,6 +1608,31 @@ export async function deleteTransaction(
           updated_at: new Date().toISOString(),
         })
         .eq("id", account.id)
+        .eq("user_id", user.id);
+    }
+
+    if (transaction.transaction_type === "transfer" && destinationAccount) {
+      const destBalStr = roundMoney(destinationAccount.current_balance);
+      const gmfNum = transaction.four_per_thousand_amount
+        ? Number(transaction.four_per_thousand_amount)
+        : 0;
+      const principalStr =
+        transaction.is_four_per_thousand_applied && gmfNum > 0
+          ? subtractMoney(roundMoney(transaction.amount), roundMoney(gmfNum))
+          : roundMoney(transaction.amount);
+
+      const revertedDestBalStr =
+        destinationAccount.account_type === "credit_card"
+          ? addMoney(destBalStr, principalStr)
+          : subtractMoney(destBalStr, principalStr);
+
+      await supabase
+        .from("accounts")
+        .update({
+          current_balance: parseFloat(revertedDestBalStr),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", destinationAccount.id)
         .eq("user_id", user.id);
     }
 

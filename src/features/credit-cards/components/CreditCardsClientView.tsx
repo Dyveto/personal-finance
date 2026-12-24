@@ -31,6 +31,7 @@ import type { CreditCardStatementRow } from "@/types/database.types";
 import type { ProjectedInstallment } from "@/lib/finance/projections";
 import type { MarkExtractAsPaidResult } from "@/features/credit-cards/actions/statement-actions";
 import { formatMoneyCOP, addMoney, subtractMoney, roundMoney } from "@/lib/finance/money";
+import { calculateEffectiveCardDebt } from "@/lib/finance/statement-payments";
 
 interface CreditCardsClientViewProps {
   initialCreditCards: AccountRow[];
@@ -297,7 +298,20 @@ export function CreditCardsClientView({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {creditCards.map((card) => {
-              const debt = roundMoney(card.current_balance);
+              const todayBogota = (() => {
+                try {
+                  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
+                } catch {
+                  const now = new Date();
+                  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+                }
+              })();
+              const cardStatements = statements.filter((s) => s.account_id === card.id);
+              const debt = calculateEffectiveCardDebt({
+                cardCurrentBalance: card.current_balance,
+                statements: cardStatements,
+                todayDate: todayBogota,
+              }).effectiveDebt;
               const limit = card.credit_limit ? roundMoney(card.credit_limit) : "0.00";
               const available = subtractMoney(limit, debt);
               const limitNum = Number(limit);
@@ -377,7 +391,7 @@ export function CreditCardsClientView({
                       <span>Pago: día {card.payment_due_day || "-"}</span>
                     </div>
 
-                    {/* Cuota de Manejo */}
+                    {/* Cuota de Manejo y Perfil de Intereses */}
                     <div className="flex justify-between items-center text-[11px] pt-1.5 border-t border-slate-100 dark:border-white/[0.05]">
                       <span className="text-slate-500 dark:text-[#94A3B8]">Cuota manejo:</span>
                       <span className="font-semibold text-right">
@@ -398,6 +412,27 @@ export function CreditCardsClientView({
                             {formatMoneyCOP(card.management_fee)}{" "}
                             <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(exenta por uso)</span>
                           </span>
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between items-center text-[11px] pt-1">
+                      <span className="text-slate-500 dark:text-[#94A3B8]">Interés:</span>
+                      <span className="font-semibold text-right">
+                        {card.interest_mode === "fixed_rate" && card.declared_interest_rate ? (
+                          <span className="text-amber-700 dark:text-[#D4AF37]">
+                            {card.declared_interest_rate}% M.V.{" "}
+                            <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(est.)</span>
+                          </span>
+                        ) : card.interest_mode === "variable_ea" && card.declared_interest_rate ? (
+                          <span className="text-amber-700 dark:text-[#D4AF37]">
+                            {card.declared_interest_rate}% E.A.{" "}
+                            <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">(est.)</span>
+                          </span>
+                        ) : card.interest_mode === "manual_per_statement" ? (
+                          <span className="text-blue-700 dark:text-blue-400">Extracto real (manual)</span>
+                        ) : (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-medium">Sin interés</span>
                         )}
                       </span>
                     </div>
@@ -423,8 +458,8 @@ export function CreditCardsClientView({
         open={Boolean(editingCard)}
         onOpenChange={(open) => !open && setEditingCard(null)}
       >
-        <DialogContent className="sm:max-w-md bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
-          <DialogHeader>
+        <DialogContent className="max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex flex-col gap-0 overflow-hidden p-0 bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.15)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+          <DialogHeader className="shrink-0 px-5 pt-5 pb-3 pr-12 border-b border-slate-200 dark:border-white/[0.08] text-left">
             <DialogTitle className="font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">Editar Tarjeta de Crédito</DialogTitle>
             <DialogDescription className="text-xs text-slate-600 dark:text-[#94A3B8]">
               Modifica el cupo, fecha de corte o fecha límite de pago de tu tarjeta.
