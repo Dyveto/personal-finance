@@ -2994,6 +2994,27 @@ Task: Alineación de `Saldo actual adeudado` en `CreditCardsClientView.tsx` con 
 3. Añadida prueba unitaria pre-corte, post-corte sin contabilizar y post-corte ya contabilizada en `tests/unit/statement-payments.test.ts` (`29` pruebas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND, BACKEND & QA AGENTS (Coherencia de Fechas en Compras a Cuotas Avanzadas)
+Task: Advertencia en UI, guardrail backend y prevención de desfase en proyecciones de cuotas avanzadas en `develop` (sin tocar `main`):
+1. `src/lib/finance/projections.ts`:
+   - Añadida `evaluateInstallmentDateCoherence` con tolerancia de 1 ciclo cerca del `closing_day` (`America/Bogota`) y cálculo de `pendingStatementMonths`.
+   - Extendido `projectTransactionInstallments` / `projectPendingInstallments` con parámetro opcional `referenceDate` para anclar cuotas pendientes al ciclo vigente cuando hay cuotas avanzadas con fecha reciente/incoherente (evitando que `6/10`..`10/10` se proyecten desplazadas a meses lejanos).
+2. `src/features/transactions/actions/transaction-actions.ts`:
+   - `createInstallmentPurchase` consulta `closing_day`/`payment_due_day`, rechaza compras futuras con cuotas ya pagadas y registra advertencia estructurada si la fecha es inconsistente.
+3. `src/features/transactions/components/TransactionForm.tsx`:
+   - Muestra vista previa de los meses de extracto afectados (`firstPendingStatementMonth → lastPendingStatementMonth`) y banner de advertencia cuando `!coherence.isCoherent`.
+4. `tests/unit/installment-history-and-interest.test.ts`: añadidas pruebas unitarias para compra normal, compra con tolerancia cerca del corte y compra con cuotas avanzadas + fecha incoherente (y anclaje de `6/10`..`10/10`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB & BACKEND AGENTS (Cierre `[SEC-TRANSFER-01]` y Eliminación de Sobrecargas Legadas RPC)
+Task: Limpieza técnica residual en `develop` (sin tocar `main`):
+1. `[SEC-TRANSFER-01]` (`src/features/transactions/actions/transaction-actions.ts`):
+   - Reemplazada propagación literal de `rpcError?.message`, `deleteErr.message` y `recreateErr?.message` por mensajes genéricos en español, registrando el detalle técnico solo en `console.error` de servidor.
+2. Migración idempotente `20260415000000_drop_legacy_rpc_overloads.sql` (paridad SHA256 en `supabase/migrations/` y `database/migrations/`):
+   - Eliminadas únicamente las sobrecargas legadas sin uso (`update_transaction_atomic` de 13 parámetros y `pay_credit_card_statement_atomic` de 16 parámetros) + `NOTIFY pgrst, 'reload schema';`.
+   - Verificado en Supabase remoto (`faqflrvvzfqbilwakapn`) que las firmas vigentes de **14** y **18** parámetros siguen intactas.
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)

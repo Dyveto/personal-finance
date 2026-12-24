@@ -14,6 +14,7 @@ import {
 } from "@/lib/validations/finance";
 import { addMoney, subtractMoney, splitInstallments, roundMoney, compareMoney } from "@/lib/finance/money";
 import { calculateFourPerThousand } from "@/lib/finance/four-per-thousand";
+import { evaluateInstallmentDateCoherence } from "@/lib/finance/projections";
 import type { Database } from "@/types/database.types";
 import type { ActionResult } from "@/types/actions";
 
@@ -713,7 +714,7 @@ export async function createInstallmentPurchase(
     // 1. Validar que la cuenta pertenezca al usuario y sea de tipo 'credit_card'
     const { data: account, error: accountError } = await supabase
       .from("accounts")
-      .select("id, account_type, current_balance, credit_limit, is_active")
+      .select("id, account_type, current_balance, credit_limit, closing_day, payment_due_day, is_active")
       .eq("id", validated.account_id)
       .eq("user_id", user.id)
       .single();
@@ -757,6 +758,29 @@ export async function createInstallmentPurchase(
         success: false,
         error: "Las cuotas previas pagadas deben ser estrictamente menores al total de cuotas.",
       };
+    }
+
+    if (paidInstallmentsCount > 0) {
+      const closingDay = (account as { closing_day?: number | null }).closing_day ?? 15;
+      const paymentDueDay = (account as { payment_due_day?: number | null }).payment_due_day ?? 5;
+      const coherence = evaluateInstallmentDateCoherence({
+        transactionDate: validated.transaction_date,
+        closingDay,
+        paymentDueDay,
+        totalInstallments: validated.installment_count,
+        paidInstallmentsCount,
+      });
+
+      if (coherence.isFuturePurchaseWithPaid && coherence.warning) {
+        return {
+          success: false,
+          error: coherence.warning,
+        };
+      }
+
+      if (!coherence.isCoherent && coherence.warning) {
+        console.warn("[InstallmentDateCoherence]", coherence.warning);
+      }
     }
 
     let historicalPaidStr = "0.00";
@@ -1118,9 +1142,10 @@ export async function updateTransaction(
         .eq("user_id", user.id);
 
       if (deleteErr) {
+        console.error("[updateTransaction] transfer delete failed:", deleteErr.message);
         return {
           success: false,
-          error: `No se pudo revertir la transferencia anterior para editarla: ${deleteErr.message}`,
+          error: "No se pudo revertir la transferencia anterior para editarla. Intenta nuevamente.",
         };
       }
 
@@ -1187,9 +1212,10 @@ export async function updateTransaction(
         if (categoryIdsToRestore.length > 0) {
           await syncTransactionCategoriesPivot(supabase, user.id, existingTx.id, categoryIdsToRestore);
         }
+        console.error("[updateTransaction] transfer recreate failed:", recreateErr?.message || "Unknown insert error");
         return {
           success: false,
-          error: `No se pudo aplicar la nueva transferencia tras revertir la anterior: ${recreateErr?.message || "Unknown insert error"}`,
+          error: "No se pudo aplicar la nueva transferencia tras revertir la anterior. Se intentó restaurar el movimiento original.",
         };
       }
 
@@ -1217,9 +1243,10 @@ export async function updateTransaction(
       });
 
       if (rpcError || !rpcTx) {
+        console.error("[updateTransaction] update_transaction_atomic failed:", rpcError?.message || "Unknown RPC error");
         return {
           success: false,
-          error: `Failed to update transaction: ${rpcError?.message || "Unknown RPC error"}`,
+          error: "No se pudo actualizar la transacción en este momento. Verifica los datos e intenta nuevamente.",
         };
       }
 

@@ -30,6 +30,7 @@ import {
 } from "@/features/transactions/actions/transaction-actions";
 import type { ActionResult } from "@/types/actions";
 import { formatMoneyCOP, splitInstallments, roundMoney } from "@/lib/finance/money";
+import { evaluateInstallmentDateCoherence } from "@/lib/finance/projections";
 import { breakdownFourPerThousand } from "@/lib/finance/four-per-thousand";
 import { AlertCircle, ArrowLeftRight, Check, CreditCard, Loader2, Sparkles, Star, Receipt, X } from "lucide-react";
 
@@ -292,7 +293,9 @@ export function TransactionForm({
     return accounts.filter((acc) => acc.id !== selectedAccountId && acc.is_active !== false);
   }, [accounts, selectedAccountId]);
 
-  // Cálculo en vivo de cuotas para previsualización
+  const currentTransactionDate = watch("transaction_date");
+
+  // Cálculo en vivo de cuotas, meses de extracto afectados y coherencia de fechas
   const installmentPreview = useMemo(() => {
     if (!isCreditCard || !isInstallment) return null;
     const canonicalAmt = copDecimalStringToCanonical(currentAmount || "");
@@ -302,11 +305,23 @@ export function TransactionForm({
 
     try {
       const splits = splitInstallments(roundMoney(amt), count);
-      const paidCount = isAlreadyStarted ? Math.max(0, Math.min(count - 1, parseInt(currentPaidInstallments || "0", 10) || 0)) : 0;
+      const paidCount = isAlreadyStarted
+        ? Math.max(0, Math.min(count - 1, parseInt(currentPaidInstallments || "0", 10) || 0))
+        : 0;
       const remainingCount = count - paidCount;
       const remainingSum = splits
         .slice(paidCount)
         .reduce((acc, val) => acc + parseFloat(val), 0);
+      const coherence =
+        currentTransactionDate && /^\d{4}-\d{2}-\d{2}$/.test(currentTransactionDate)
+          ? evaluateInstallmentDateCoherence({
+              transactionDate: currentTransactionDate,
+              closingDay: selectedAccount?.closing_day ?? 15,
+              paymentDueDay: selectedAccount?.payment_due_day ?? 5,
+              totalInstallments: count,
+              paidInstallmentsCount: paidCount,
+            })
+          : null;
       return {
         count,
         paidCount,
@@ -315,11 +330,22 @@ export function TransactionForm({
         first: splits[0],
         remaining: splits.length > 1 ? splits[1] : splits[0],
         total: roundMoney(amt),
+        coherence,
       };
     } catch {
       return null;
     }
-  }, [isCreditCard, isInstallment, currentAmount, currentInstallments, isAlreadyStarted, currentPaidInstallments]);
+  }, [
+    isCreditCard,
+    isInstallment,
+    currentAmount,
+    currentInstallments,
+    isAlreadyStarted,
+    currentPaidInstallments,
+    currentTransactionDate,
+    selectedAccount?.closing_day,
+    selectedAccount?.payment_due_day,
+  ]);
 
   // Cálculo en vivo de 4x1000 para cuentas bancarias gravadas (gastos y transferencias)
   const fourPerThousandPreview = useMemo(() => {
@@ -1047,7 +1073,32 @@ export function TransactionForm({
                         Total exacto acumulado: {formatMoneyCOP(installmentPreview.total)} COP
                       </p>
                     )}
+                    {installmentPreview.coherence?.pendingStatementMonths &&
+                      installmentPreview.coherence.pendingStatementMonths.length > 0 && (
+                        <p className="pt-1 text-[10px] text-slate-600 dark:text-[#94A3B8]">
+                          Extractos afectados:{" "}
+                          <strong className="text-slate-900 dark:text-[#F8FAFC]">
+                            {installmentPreview.coherence.firstPendingStatementMonth}
+                            {installmentPreview.coherence.lastPendingStatementMonth &&
+                            installmentPreview.coherence.lastPendingStatementMonth !==
+                              installmentPreview.coherence.firstPendingStatementMonth
+                              ? ` → ${installmentPreview.coherence.lastPendingStatementMonth}`
+                              : ""}
+                          </strong>{" "}
+                          ({installmentPreview.coherence.pendingStatementMonths.length}{" "}
+                          {installmentPreview.coherence.pendingStatementMonths.length === 1
+                            ? "mes"
+                            : "meses"}
+                          )
+                        </p>
+                      )}
                   </div>
+                  {installmentPreview.coherence && !installmentPreview.coherence.isCoherent && (
+                    <div className="mt-2 p-2.5 rounded-md bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                      <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                      <span>{installmentPreview.coherence.warning}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
