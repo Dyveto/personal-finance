@@ -7,6 +7,7 @@ import type { ProjectedInstallment } from "@/lib/finance/projections";
 import { estimateMonthlyInterest } from "@/lib/finance/interest";
 import {
   buildStatementCycleSummaries,
+  calculateStatementBalanceStatus,
   type StatementCycleSummary,
 } from "@/lib/finance/statement-payments";
 import type { CreditCardStatementRow } from "@/types/database.types";
@@ -99,20 +100,40 @@ export function InstallmentProjectionsCard({
     return [...localPaidStatements, ...statements];
   }, [localPaidStatements, statements]);
 
-  // Conjunto de claves de extractos pagados
-  const paidKeysSet = useMemo(() => {
-    const set = new Set<string>();
+  // Mapa de extractos por clave exacta `${account_id}_${statement_month}` (sin colisión entre tarjetas)
+  const statementsByKey = useMemo(() => {
+    const map = new Map<string, CreditCardStatementRow>();
     for (const s of allStatements) {
-      if (s.is_paid) {
-        set.add(`${s.account_id}_${s.statement_month}`);
-        set.add(s.statement_month);
+      const key = `${s.account_id}_${s.statement_month}`;
+      if (!map.has(key)) {
+        map.set(key, s);
       }
     }
+    return map;
+  }, [allStatements]);
+
+  // Conjunto de claves de extractos completamente pagados
+  const paidKeysSet = useMemo(() => {
+    const set = new Set<string>();
+    statementsByKey.forEach((s, key) => {
+      if (s.is_paid) {
+        set.add(key);
+      }
+    });
     optimisticPaidKeys.forEach((key) => {
       set.add(key);
     });
     return set;
-  }, [allStatements, optimisticPaidKeys]);
+  }, [statementsByKey, optimisticPaidKeys]);
+
+  // Deuda activa consolidada en tarjetas de crédito
+  const cardsWithDebt = useMemo(() => {
+    return creditCards.filter((c) => Number(c.current_balance ?? 0) > 0);
+  }, [creditCards]);
+
+  const totalActiveCardDebt = useMemo(() => {
+    return cardsWithDebt.reduce((sum, c) => sum + Number(c.current_balance ?? 0), 0);
+  }, [cardsWithDebt]);
 
   // Mes civil actual en America/Bogota (YYYY-MM)
   const currentBogotaMonth = useMemo(() => {
@@ -139,7 +160,7 @@ export function InstallmentProjectionsCard({
     const paid: StatementCycleSummary[] = [];
 
     for (const group of groupedStatements) {
-      const isPaid = paidKeysSet.has(group.key) || paidKeysSet.has(group.month);
+      const isPaid = paidKeysSet.has(group.key);
       if (isPaid) {
         paid.push(group);
       } else {
@@ -147,18 +168,45 @@ export function InstallmentProjectionsCard({
       }
     }
 
+    // Incluir extractos con abono parcial registrados en BD que no estén ya en groupedStatements
+    statementsByKey.forEach((stmt, key) => {
+      if (!stmt.is_paid && Number(stmt.paid_amount ?? 0) > 0) {
+        const exists = pending.some((g) => g.key === key) || paid.some((g) => g.key === key);
+        if (!exists) {
+          const card = creditCards.find((c) => c.id === stmt.account_id);
+          pending.push({
+            key,
+            month: stmt.statement_month,
+            accountId: stmt.account_id,
+            accountName: card?.name ?? "Tarjeta de Crédito",
+            installmentsSubtotal: String(stmt.installments_amount ?? stmt.total_amount ?? 0),
+            managementFeeAmount: String(stmt.management_fee_amount ?? 0),
+            managementFeeIncluded: Number(stmt.management_fee_amount ?? 0) > 0,
+            managementFeeReason: "",
+            totalAmount: String(stmt.total_amount ?? 0),
+            items: [],
+          });
+        }
+      }
+    });
+
+    pending.sort((a, b) => a.month.localeCompare(b.month));
     return { pendingStatements: pending, paidStatements: paid };
-  }, [groupedStatements, paidKeysSet]);
+  }, [groupedStatements, paidKeysSet, statementsByKey, creditCards]);
 
   const handlePaymentSuccess = (result: MarkExtractAsPaidResult) => {
     if (selectedGroupToPay) {
-      setOptimisticPaidKeys((prev) => {
-        const next = new Set(prev);
-        next.add(selectedGroupToPay.key);
-        next.add(selectedGroupToPay.month);
-        return next;
-      });
-      setLocalPaidStatements((prev) => [result.statement, ...prev]);
+      if (result.statement.is_paid) {
+        setOptimisticPaidKeys((prev) => {
+          const next = new Set(prev);
+          next.add(selectedGroupToPay.key);
+          return next;
+        });
+      }
+      setLocalPaidStatements((prev) => [
+        result.statement,
+        ...prev.filter((s) => s.id !== result.statement.id),
+      ]);
     }
 
     if (onStatementPaid) {
@@ -220,18 +268,61 @@ export function InstallmentProjectionsCard({
     <div className="space-y-4">
       {/* Sección 1: Extractos Pendientes de Pago */}
       {pendingStatements.length === 0 ? (
-        <div className="p-6 border border-[#10B981]/20 bg-[#10B981]/5 rounded-xl text-center space-y-2">
-          <div className="w-10 h-10 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25 mx-auto flex items-center justify-center">
-            <Sparkles className="w-5 h-5" />
+        totalActiveCardDebt > 0 ? (
+          <div className="p-6 border border-amber-500/25 bg-amber-500/[0.06] rounded-xl text-center space-y-3">
+            <div className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-[#D4AF37] border border-amber-500/25 mx-auto flex items-center justify-center">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+              Tienes deuda activa pendiente: {formatMoneyCOP(totalActiveCardDebt)}
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
+              Aunque no haya un corte proyectado pendiente, aún registras saldo adeudado en tus tarjetas.
+              Puedes realizar un abono parcial o pago total.
+            </p>
+            {cardsWithDebt[0] && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {cardsWithDebt.map((card) => (
+                  <Button
+                    key={card.id}
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      setSelectedGroupToPay({
+                        key: `${card.id}_${currentBogotaMonth}`,
+                        month: currentBogotaMonth,
+                        accountId: card.id,
+                        accountName: card.name,
+                        installmentsSubtotal: String(card.current_balance ?? 0),
+                        managementFeeAmount: "0.00",
+                        managementFeeIncluded: false,
+                        managementFeeReason: "",
+                        totalAmount: String(card.current_balance ?? 0),
+                        items: [],
+                      })
+                    }
+                    className="bg-amber-600 hover:bg-amber-700 text-white dark:bg-[#D4AF37] dark:hover:bg-[#C5A059] dark:text-slate-950 dark:font-bold rounded-xl text-xs"
+                  >
+                    Pagar {card.name} ({formatMoneyCOP(card.current_balance ?? 0)})
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
-          <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
-            ¡Estás al día! No tienes extractos pendientes de pago
-          </h4>
-          <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
-            Todos los extractos proyectados hasta la fecha han sido liquidados. Puedes consultar el
-            historial de extractos pagados a continuación.
-          </p>
-        </div>
+        ) : (
+          <div className="p-6 border border-[#10B981]/20 bg-[#10B981]/5 rounded-xl text-center space-y-2">
+            <div className="w-10 h-10 rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/25 mx-auto flex items-center justify-center">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <h4 className="text-sm font-heading font-bold text-slate-900 dark:text-[#F8FAFC]">
+              ¡Estás al día! No tienes extractos pendientes de pago
+            </h4>
+            <p className="text-xs text-slate-600 dark:text-[#94A3B8] max-w-md mx-auto">
+              Todos los extractos proyectados hasta la fecha han sido liquidados. Puedes consultar el
+              historial de extractos pagados a continuación.
+            </p>
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -244,32 +335,62 @@ export function InstallmentProjectionsCard({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {pendingStatements.map((group) => (
+            {pendingStatements.map((group) => {
+              const existingStmt = statementsByKey.get(group.key);
+              const balanceStatus = existingStmt
+                ? calculateStatementBalanceStatus({
+                    totalAmount: existingStmt.total_amount ?? group.totalAmount,
+                    paidAmount: existingStmt.paid_amount,
+                    isPaid: existingStmt.is_paid,
+                  })
+                : null;
+              const isPartial = Boolean(balanceStatus?.isPartiallyPaid);
+              const displayAmount = isPartial
+                ? balanceStatus!.remainingAmount
+                : group.totalAmount;
+
+              return (
               <div
                 key={group.key}
                 className="p-4 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-[#0B0F19]/50 flex flex-col justify-between transition-all hover:border-amber-500/30 dark:hover:border-[#D4AF37]/30"
               >
                 <div>
                   {/* Encabezado del extracto pendiente */}
-                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-2.5">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/[0.08] pb-2.5 gap-2">
                     <div>
-                      <span className="text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC] uppercase tracking-wider block">
-                        Extracto {group.month}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-heading font-bold text-slate-900 dark:text-[#F8FAFC] uppercase tracking-wider block">
+                          Extracto {group.month}
+                        </span>
+                        {isPartial && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-700 dark:text-[#D4AF37] border border-amber-500/30">
+                            Abono parcial
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
                         {group.accountName}
                       </span>
                     </div>
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <span className="text-sm font-heading font-extrabold text-amber-600 dark:text-[#D4AF37] block">
-                        {formatMoneyCOP(group.totalAmount)}
+                        {formatMoneyCOP(displayAmount)}
                       </span>
                       <span className="text-[10px] text-slate-500 dark:text-[#94A3B8]">
-                        {group.items.length} cuota{group.items.length === 1 ? "" : "s"}
-                        {group.managementFeeIncluded ? " + cuota manejo" : ""}
+                        {isPartial
+                          ? `Restante de ${formatMoneyCOP(balanceStatus!.totalAmount)}`
+                          : `${group.items.length} cuota${group.items.length === 1 ? "" : "s"}${group.managementFeeIncluded ? " + cuota manejo" : ""}`}
                       </span>
                     </div>
                   </div>
+                  {isPartial && (
+                    <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-600 dark:text-[#94A3B8]">Ya abonado:</span>
+                      <span className="font-heading font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatMoneyCOP(balanceStatus!.paidAmount)}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Desglose explícito: Cuotas/Compras vs. Cuota de Manejo e Interés Estimado */}
                   <div className="mt-2.5 p-2.5 rounded-lg bg-white/80 dark:bg-[#131B2E]/80 border border-slate-200/80 dark:border-white/[0.06] space-y-1 text-[11px]">
@@ -366,7 +487,8 @@ export function InstallmentProjectionsCard({
                   </Button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

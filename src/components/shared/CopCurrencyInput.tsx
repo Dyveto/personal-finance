@@ -98,14 +98,32 @@ export function CopCurrencyInput({
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
     const selectionEnd = e.target.selectionStart ?? raw.length;
-    const beforeCursor = raw.slice(0, selectionEnd);
+
+    let normalizedRaw = raw;
+    if (allowDecimals && !raw.includes(",")) {
+      // Si el teclado móvil (Android/iOS) inserta un punto como separador decimal (ej. "12345." o "12345.67")
+      // en lugar de una coma, convertir el último punto cuando tenga 0 a 2 dígitos después
+      // y no sea simplemente un separador de miles existente con 3 dígitos.
+      const addedChar = raw.length === formattedValue.length + 1;
+      const lastDotIdx = raw.lastIndexOf(".");
+      if (lastDotIdx !== -1) {
+        const afterDot = raw.slice(lastDotIdx + 1);
+        const isTrailingDot = afterDot === "";
+        const isDecimalDot = /^\d{1,2}$/.test(afterDot) && (addedChar || raw.split(".").length === 2);
+        if (isTrailingDot || isDecimalDot) {
+          normalizedRaw = `${raw.slice(0, lastDotIdx)},${afterDot}`;
+        }
+      }
+    }
+
+    const beforeCursor = normalizedRaw.slice(0, selectionEnd);
     const tokensBeforeCursor = allowDecimals
       ? beforeCursor.replace(/[^\d,]/g, "").length
       : beforeCursor.replace(/\D/g, "").length;
 
     const sanitized = allowDecimals
-      ? sanitizeCopDecimalInput(raw)
-      : sanitizeCopIntegerInput(raw);
+      ? sanitizeCopDecimalInput(normalizedRaw)
+      : sanitizeCopIntegerInput(normalizedRaw);
     pendingCursorTokensRef.current = tokensBeforeCursor;
     onValueChange(sanitized);
   };
@@ -123,19 +141,25 @@ export function CopCurrencyInput({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (allowDecimals) {
-      if (e.key === ".") {
-        // Los puntos se reservan para separadores de miles automáticos
-        e.preventDefault();
-        return;
-      }
-      if (e.key === ",") {
+      if (e.key === "." || e.key === ",") {
         const el = e.currentTarget;
         const start = el.selectionStart ?? 0;
         const end = el.selectionEnd ?? 0;
         const selected = el.value.slice(start, end);
-        // Permitir solo una coma decimal (salvo si la selección reemplaza la existente)
+
+        // Permitir una única coma decimal (salvo si la selección reemplaza la existente)
         if (cleanValue.includes(",") && !selected.includes(",")) {
           e.preventDefault();
+          return;
+        }
+
+        // Si el teclado móvil o numérico envía '.', insertarlo como ',' decimal
+        if (e.key === ".") {
+          e.preventDefault();
+          const replaced = `${el.value.slice(0, start)},${el.value.slice(end)}`;
+          const beforeCursor = replaced.slice(0, start + 1);
+          pendingCursorTokensRef.current = beforeCursor.replace(/[^\d,]/g, "").length;
+          onValueChange(sanitizeCopDecimalInput(replaced));
         }
         return;
       }

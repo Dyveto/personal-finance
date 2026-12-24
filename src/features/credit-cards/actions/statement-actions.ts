@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import Decimal from "decimal.js";
 import { createClient } from "@/lib/supabase/server";
 import {
   MarkExtractAsPaidSchema,
@@ -229,7 +230,8 @@ export async function markExtractAsPaid(
       finalAmountStr = "0.00";
     }
 
-    const finalAmountNum = parseFloat(finalAmountStr);
+    const finalAmountDec = new Decimal(finalAmountStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const finalAmountNum = finalAmountDec.toNumber();
 
     if (finalAmountNum <= 0) {
       return { success: false, error: "El monto a pagar debe ser mayor a 0 COP." };
@@ -288,12 +290,23 @@ export async function markExtractAsPaid(
     const closingDay = clampDayToMonth(stmtYear, stmtMonth, cardClosingDay);
     const closingDate = formatCivilDate(stmtYear, stmtMonth, closingDay);
     const dueDate = calculatePaymentDueDate(closingDate, cardClosingDay, cardPaymentDueDay);
-    const calculatedPeriodTotalNum = parseFloat(calculatedPeriodTotal);
-    const managementFeeAppliedNum = parseFloat(paymentOptions.managementFeeApplied);
+    const calculatedPeriodTotalNum = new Decimal(calculatedPeriodTotal)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
+    const managementFeeAppliedNum = new Decimal(paymentOptions.managementFeeApplied)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
     const statementTotalWithFeeStr = addMoney(calculatedPeriodTotal, paymentOptions.managementFeeApplied);
-    const statementTotalWithFeeNum = parseFloat(statementTotalWithFeeStr);
+    const statementTotalWithFeeNum = new Decimal(statementTotalWithFeeStr)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
 
-    const gmfAmountForStatement = paymentAccount ? parseFloat(fourPerThousandStr) : null;
+    const gmfDec = new Decimal(fourPerThousandStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const gmfNum = gmfDec.toNumber();
+    const gmfAmountForStatement = paymentAccount ? gmfNum : null;
+    const minimumPaymentNum = new Decimal(paymentOptions.minimumPayment)
+      .toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+      .toNumber();
     const paymentTypeLabel =
       effectivePaymentType === "minimum"
         ? "Pago mínimo"
@@ -304,7 +317,6 @@ export async function markExtractAsPaid(
             : "Abono a tarjeta";
 
     const txDescription = `${paymentTypeLabel} - ${card.name} (${validated.statementMonth})`;
-    const gmfNum = parseFloat(fourPerThousandStr);
     const txNotes =
       validated.notes ??
       (gmfNum > 0
@@ -351,7 +363,7 @@ export async function markExtractAsPaid(
           p_due_date: dueDate,
           p_total_amount: statementTotalWithFeeNum > 0 ? statementTotalWithFeeNum : finalAmountNum,
           p_paid_amount: finalAmountNum,
-          p_minimum_payment: parseFloat(paymentOptions.minimumPayment),
+          p_minimum_payment: minimumPaymentNum,
           p_payment_type: effectivePaymentType,
           p_payment_account_id: paymentAccount?.id ?? null,
           p_category_id: resolvedCategoryId ?? null,
@@ -394,6 +406,12 @@ export async function markExtractAsPaid(
         }
       }
 
+      const isFullyPaidFallback =
+        effectivePaymentType === "full" ||
+        effectivePaymentType === "full_debt" ||
+        effectivePaymentType === "statement_total" ||
+        (statementTotalWithFeeNum > 0 && finalAmountNum >= statementTotalWithFeeNum);
+
       const { data: directStmt, error: stmtError } = await supabase
         .from("credit_card_statements")
         .upsert(
@@ -408,14 +426,14 @@ export async function markExtractAsPaid(
             management_fee_amount: managementFeeAppliedNum,
             paid_amount: finalAmountNum,
             payment_type: effectivePaymentType,
-            minimum_payment: parseFloat(paymentOptions.minimumPayment),
+            minimum_payment: minimumPaymentNum,
             payment_account_id: paymentAccount?.id ?? null,
             payment_four_per_thousand_amount:
               gmfAmountForStatement !== null && gmfAmountForStatement > 0
                 ? gmfAmountForStatement
                 : null,
-            is_paid: true,
-            paid_at: new Date().toISOString(),
+            is_paid: isFullyPaidFallback,
+            paid_at: isFullyPaidFallback ? new Date().toISOString() : null,
             notes: stmtNotes,
           },
           { onConflict: "user_id,account_id,statement_month" }
@@ -598,7 +616,8 @@ export async function revertStatementPayment(
       return { success: false, error: "Extracto no encontrado o acceso denegado" };
     }
 
-    if (!statement.is_paid) {
+    const paidAmountNum = Number(statement.paid_amount ?? 0);
+    if (!statement.is_paid && paidAmountNum <= 0) {
       return { success: false, error: "Este extracto no figura como pagado; no se puede revertir." };
     }
 

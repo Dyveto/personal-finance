@@ -31,6 +31,7 @@ import type { CreditCardStatementRow } from "@/types/database.types";
 import type { ProjectedInstallment } from "@/lib/finance/projections";
 import type { MarkExtractAsPaidResult } from "@/features/credit-cards/actions/statement-actions";
 import { formatMoneyCOP, addMoney, subtractMoney, roundMoney } from "@/lib/finance/money";
+import { calculateEffectiveCardDebt } from "@/lib/finance/statement-payments";
 
 interface CreditCardsClientViewProps {
   initialCreditCards: AccountRow[];
@@ -297,7 +298,20 @@ export function CreditCardsClientView({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {creditCards.map((card) => {
-              const debt = roundMoney(card.current_balance);
+              const todayBogota = (() => {
+                try {
+                  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" });
+                } catch {
+                  const now = new Date();
+                  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+                }
+              })();
+              const cardStatements = statements.filter((s) => s.account_id === card.id);
+              const debt = calculateEffectiveCardDebt({
+                cardCurrentBalance: card.current_balance,
+                statements: cardStatements,
+                todayDate: todayBogota,
+              }).effectiveDebt;
               const limit = card.credit_limit ? roundMoney(card.credit_limit) : "0.00";
               const available = subtractMoney(limit, debt);
               const limitNum = Number(limit);

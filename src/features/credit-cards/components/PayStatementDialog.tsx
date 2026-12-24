@@ -14,7 +14,10 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { CopCurrencyInput } from "@/components/shared/CopCurrencyInput";
-import { normalizeCopInitialValue } from "@/lib/finance/cop-input";
+import {
+  copDecimalStringToCanonical,
+  normalizeCopInitialValue,
+} from "@/lib/finance/cop-input";
 import {
   Select,
   SelectContent,
@@ -99,7 +102,7 @@ export function PayStatementDialog({
     eligibleAccounts[0]?.id || ""
   );
   const [customAmountInput, setCustomAmountInput] = useState<string>(
-    normalizeCopInitialValue(options.minimumPayment)
+    normalizeCopInitialValue(options.minimumPayment, { allowDecimals: true })
   );
   const [paymentDate, setPaymentDate] = useState<string>(() => {
     const now = new Date();
@@ -114,11 +117,17 @@ export function PayStatementDialog({
   // Inicializar o ajustar montos según la modalidad elegida
   useEffect(() => {
     if (paymentType === "minimum") {
-      setCustomAmountInput(normalizeCopInitialValue(options.minimumPayment));
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.minimumPayment, { allowDecimals: true })
+      );
     } else if (paymentType === "statement_total" || paymentType === "full") {
-      setCustomAmountInput(normalizeCopInitialValue(options.statementTotalPayment));
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.statementTotalPayment, { allowDecimals: true })
+      );
     } else if (paymentType === "full_debt") {
-      setCustomAmountInput(normalizeCopInitialValue(options.fullDebtPayment));
+      setCustomAmountInput(
+        normalizeCopInitialValue(options.fullDebtPayment, { allowDecimals: true })
+      );
     }
   }, [paymentType, options.minimumPayment, options.statementTotalPayment, options.fullDebtPayment]);
 
@@ -136,7 +145,8 @@ export function PayStatementDialog({
       return options.statementTotalPayment;
     }
     if (paymentType === "full_debt") return options.fullDebtPayment;
-    return roundMoney(customAmountInput || "0");
+    const canonical = copDecimalStringToCanonical(customAmountInput || "0") || "0.00";
+    return roundMoney(canonical);
   }, [
     paymentType,
     options.minimumPayment,
@@ -184,8 +194,9 @@ export function PayStatementDialog({
     }
 
     if (paymentType === "custom_payment" || paymentType === "custom") {
+      const canonicalCustom = copDecimalStringToCanonical(customAmountInput || "0") || "0.00";
       const customValidation = validateCustomPaymentAmount(
-        customAmountInput,
+        canonicalCustom,
         options.maxAllowedPayment
       );
       if (!customValidation.isValid) {
@@ -479,8 +490,9 @@ export function PayStatementDialog({
                   value={customAmountInput}
                   onValueChange={setCustomAmountInput}
                   min={0}
-                  max={Math.floor(Number(options.maxAllowedPayment || 0))}
+                  max={Number(options.maxAllowedPayment || 0)}
                   placeholder="0"
+                  allowDecimals
                   required
                 />
                 {isCustomExceedingDebt && (

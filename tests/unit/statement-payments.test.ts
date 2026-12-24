@@ -1,4 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import * as fs from "fs";
+import * as path from "path";
+import { copDecimalStringToCanonical } from "@/lib/finance/cop-input";
+import {
+  calculateStatementBalanceStatus,
+  calculateEffectiveCardDebt,
+} from "@/lib/finance/statement-payments";
+import { MarkExtractAsPaidSchema } from "@/lib/validations/finance";
 import {
   calculateStatementPaymentOptions,
   validateCustomPaymentAmount,
@@ -1534,6 +1542,129 @@ describe("Credit Card Statement Flexible Payments & Reversal", () => {
       expect(insertedTxPayload?.amount).toBe(100400);
       expect(insertedTxPayload?.four_per_thousand_amount).toBe(400);
       expect(insertedTxPayload?.is_four_per_thousand_applied).toBe(true);
+    });
+  });
+
+  describe("Decimal comma support in custom statement payment amount", () => {
+    it("parses and validates comma-decimal Monto a pagar (12345,67 and 12.345,67) without truncating cents", () => {
+      const canonical = copDecimalStringToCanonical("12345,67");
+      expect(canonical).toBe("12345.67");
+
+      const validation = validateCustomPaymentAmount(canonical, "50000.00");
+      expect(validation.isValid).toBe(true);
+
+      const parsedPlain = MarkExtractAsPaidSchema.safeParse({
+        statementMonth: "2026-04",
+        creditCardAccountId: "22222222-2222-4222-a222-222222222222",
+        paymentType: "custom_payment",
+        amount: "12345,67",
+      });
+      expect(parsedPlain.success).toBe(true);
+      if (parsedPlain.success) expect(parsedPlain.data.amount).toBe(12345.67);
+
+      const parsedFormatted = MarkExtractAsPaidSchema.safeParse({
+        statementMonth: "2026-04",
+        creditCardAccountId: "22222222-2222-4222-a222-222222222222",
+        paymentType: "custom_payment",
+        amount: "12.345,67",
+      });
+      expect(parsedFormatted.success).toBe(true);
+      if (parsedFormatted.success) expect(parsedFormatted.data.amount).toBe(12345.67);
+
+      const parsedTooMany = MarkExtractAsPaidSchema.safeParse({
+        statementMonth: "2026-04",
+        creditCardAccountId: "22222222-2222-4222-a222-222222222222",
+        paymentType: "custom_payment",
+        amount: "12345,678",
+      });
+      expect(parsedTooMany.success).toBe(false);
+    });
+
+    it("enables allowDecimals and canonical conversion in PayStatementDialog", () => {
+      const dialogPath = path.resolve(
+        __dirname,
+        "../../src/features/credit-cards/components/PayStatementDialog.tsx"
+      );
+      const content = fs.readFileSync(dialogPath, "utf-8");
+
+      expect(content).toContain("allowDecimals");
+      expect(content).toContain("copDecimalStringToCanonical");
+      expect(content).not.toContain("max={Math.floor(Number(options.maxAllowedPayment");
+    });
+
+    it("keeps partial payment pending with exact remaining balance (365.245 - 326.339 = 38.906) and clears on full payment", () => {
+      const partial = calculateStatementBalanceStatus({
+        totalAmount: "365245.00",
+        paidAmount: "326339.00",
+        isPaid: false,
+      });
+      expect(partial.isFullyPaid).toBe(false);
+      expect(partial.isPartiallyPaid).toBe(true);
+      expect(partial.isPending).toBe(true);
+      expect(partial.remainingAmount).toBe("38906.00");
+
+      const full = calculateStatementBalanceStatus({
+        totalAmount: "365245.00",
+        paidAmount: "365245.00",
+        isPaid: true,
+      });
+      expect(full.isFullyPaid).toBe(true);
+      expect(full.isPartiallyPaid).toBe(false);
+      expect(full.isPending).toBe(false);
+      expect(full.remainingAmount).toBe("0.00");
+    });
+
+    it("guards all-caught-up message behind active card debt and shows ABONO PARCIAL in InstallmentProjectionsCard", () => {
+      const cardPath = path.resolve(
+        __dirname,
+        "../../src/features/dashboard/components/InstallmentProjectionsCard.tsx"
+      );
+      const content = fs.readFileSync(cardPath, "utf-8");
+
+      expect(content).toContain("totalActiveCardDebt > 0");
+      expect(content).toContain("Abono parcial");
+      expect(content).toContain("calculateStatementBalanceStatus");
+      expect(content).toContain("`${s.account_id}_${s.statement_month}`");
+      expect(content).not.toContain("set.add(s.statement_month)");
+      expect(content).toContain("¡Estás al día! No tienes extractos pendientes de pago");
+    });
+
+    it("includes management fee only after statement closing_date without duplicating posted fee", () => {
+      const openStatement = {
+        closing_date: "2026-12-15",
+        total_amount: "477897.00",
+        installments_amount: "465897.00",
+        management_fee_amount: "12000.00",
+        paid_amount: "0.00",
+        is_paid: false,
+      };
+
+      // Pre-corte (hoy < 2026-12-15): no suma cuota proyectada no facturada
+      const preCutoff = calculateEffectiveCardDebt({
+        cardCurrentBalance: "465897.00",
+        statements: [openStatement],
+        todayDate: "2026-12-14",
+      });
+      expect(preCutoff.effectiveDebt).toBe("465897.00");
+      expect(preCutoff.includedUnpostedFee).toBe("0.00");
+
+      // Post-corte cuando current_balance aún no refleja la cuota de 12.000
+      const postCutoffUnposted = calculateEffectiveCardDebt({
+        cardCurrentBalance: "465897.00",
+        statements: [openStatement],
+        todayDate: "2026-12-23",
+      });
+      expect(postCutoffUnposted.effectiveDebt).toBe("477897.00");
+      expect(postCutoffUnposted.includedUnpostedFee).toBe("12000.00");
+
+      // Post-corte cuando current_balance YA incluye la cuota (cero doble conteo)
+      const postCutoffAlreadyPosted = calculateEffectiveCardDebt({
+        cardCurrentBalance: "477897.00",
+        statements: [openStatement],
+        todayDate: "2026-12-23",
+      });
+      expect(postCutoffAlreadyPosted.effectiveDebt).toBe("477897.00");
+      expect(postCutoffAlreadyPosted.includedUnpostedFee).toBe("0.00");
     });
   });
 });

@@ -1,3 +1,4 @@
+import Decimal from "decimal.js";
 import {
   roundMoney,
   addMoney,
@@ -356,4 +357,122 @@ export function buildStatementCycleSummaries(input: {
   }
 
   return summaries.sort((a, b) => a.month.localeCompare(b.month));
+}
+
+export interface StatementBalanceStatus {
+  totalAmount: string;
+  paidAmount: string;
+  remainingAmount: string;
+  isFullyPaid: boolean;
+  isPartiallyPaid: boolean;
+  isPending: boolean;
+}
+
+/**
+ * Calcula con precisión decimal (`Decimal.js`, `NUMERIC(12,2)`) el estado real
+ * y el saldo restante de un extracto de tarjeta de crédito.
+ * Un extracto con pago parcial (`0 < paid < total` y `isPaid === false`)
+ * conserva `isPending = true` e `isPartiallyPaid = true` con su remanente exacto.
+ */
+export function calculateStatementBalanceStatus(input: {
+  totalAmount: number | string | null | undefined;
+  paidAmount: number | string | null | undefined;
+  isPaid?: boolean | null;
+}): StatementBalanceStatus {
+  const totalDec = new Decimal(roundMoney(input.totalAmount ?? 0)).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+  const paidDec = Decimal.max(
+    0,
+    new Decimal(roundMoney(input.paidAmount ?? 0)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP)
+  );
+  const effectivePaidDec =
+    Boolean(input.isPaid) && paidDec.eq(0) && totalDec.gt(0) ? totalDec : paidDec;
+  const remainingDec = Decimal.max(0, totalDec.minus(effectivePaidDec)).toDecimalPlaces(
+    2,
+    Decimal.ROUND_HALF_UP
+  );
+
+  const isFullyPaid =
+    Boolean(input.isPaid) || (totalDec.gt(0) && effectivePaidDec.gte(totalDec));
+  const isPartiallyPaid = !isFullyPaid && effectivePaidDec.gt(0) && remainingDec.gt(0);
+
+  return {
+    totalAmount: totalDec.toFixed(2),
+    paidAmount: effectivePaidDec.toFixed(2),
+    remainingAmount: isFullyPaid ? "0.00" : remainingDec.toFixed(2),
+    isFullyPaid,
+    isPartiallyPaid,
+    isPending: !isFullyPaid,
+  };
+}
+
+export interface EffectiveCardDebtStatement {
+  closing_date: string;
+  total_amount: number | string;
+  installments_amount?: number | string | null;
+  management_fee_amount?: number | string | null;
+  paid_amount?: number | string | null;
+  is_paid: boolean;
+}
+
+/**
+ * Calcula con precisión decimal (`Decimal.js`) el saldo adeudado efectivo de una tarjeta:
+ * - Antes del corte (`todayDate < closing_date`): no suma cuota de manejo proyectada no facturada.
+ * - Después del corte (`todayDate >= closing_date`) con extracto abierto y `management_fee_amount > 0`:
+ *   garantiza reflejar el total real exigible sin duplicar la cuota si ya está en `current_balance`.
+ */
+export function calculateEffectiveCardDebt(input: {
+  cardCurrentBalance: number | string;
+  statements: EffectiveCardDebtStatement[];
+  todayDate: string; // YYYY-MM-DD en America/Bogota
+}): {
+  effectiveDebt: string;
+  includedUnpostedFee: string;
+} {
+  const baseDebtDec = Decimal.max(
+    0,
+    new Decimal(roundMoney(input.cardCurrentBalance ?? 0)).toDecimalPlaces(
+      2,
+      Decimal.ROUND_HALF_UP
+    )
+  );
+
+  let unpostedFeeDec = new Decimal(0);
+
+  for (const stmt of input.statements) {
+    if (stmt.is_paid) continue;
+    // Regla pre-corte: si hoy es anterior al corte, no sumar cuota proyectada no facturada
+    if (input.todayDate < stmt.closing_date) continue;
+
+    const feeDec = Decimal.max(
+      0,
+      new Decimal(roundMoney(stmt.management_fee_amount ?? 0)).toDecimalPlaces(
+        2,
+        Decimal.ROUND_HALF_UP
+      )
+    );
+    if (feeDec.lte(0)) continue;
+
+    const stmtStatus = calculateStatementBalanceStatus({
+      totalAmount: stmt.total_amount,
+      paidAmount: stmt.paid_amount,
+      isPaid: stmt.is_paid,
+    });
+    const remainingDec = new Decimal(stmtStatus.remainingAmount);
+
+    // Solo sumar la cuota faltante si el saldo actual de la cuenta es menor al remanente exigible
+    // (evita duplicar la cuota cuando ya existe como transacción en `accounts.current_balance`).
+    if (baseDebtDec.lt(remainingDec)) {
+      const missingDec = remainingDec.minus(baseDebtDec);
+      const feeToAdd = Decimal.min(feeDec, missingDec);
+      unpostedFeeDec = unpostedFeeDec.plus(feeToAdd);
+    }
+  }
+
+  return {
+    effectiveDebt: baseDebtDec.plus(unpostedFeeDec).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+    includedUnpostedFee: unpostedFeeDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+  };
 }

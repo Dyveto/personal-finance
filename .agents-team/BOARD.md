@@ -2834,6 +2834,166 @@ Task: Gate final de calidad en `develop` (sin tocar `main`):
 2. Limpieza de `.next`, `npx tsc --noEmit` -> PASS (`0` errores), `npm run lint` -> PASS (`0` errores), `npx vitest run` -> PASS (`36` archivos, `448` pruebas), `npm run build` -> PASS (Next.js `14.2.35`, `14/14` páginas estáticas).
 Handoff status: COMPLETED
 
+### 2026-12-23 - FRONTEND AGENT (Coma Decimal `,` en "Monto a pagar" de `PayStatementDialog.tsx`)
+Task: Activación de `allowDecimals` en el pago personalizado de extracto de tarjeta en `src/features/credit-cards/components/PayStatementDialog.tsx` en `develop` (sin tocar `main`):
+1. `CopCurrencyInput` (`#custom_amount`): habilitado `allowDecimals` (`inputMode="decimal"`, coma `,` hasta 2 decimales, pasos de `1.000` en parte entera, `text-base md:text-xs`).
+2. Normalización inicial con `normalizeCopInitialValue(..., { allowDecimals: true })` para `minimum`, `statement_total`/`full` y `full_debt`.
+3. `effectiveAmountStr` y `validateCustomPaymentAmount` ahora convierten vía `copDecimalStringToCanonical` antes de `roundMoney`/validar, y `max` conserva centavos de la deuda total sin `Math.floor`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Precisión Decimal Exacta con `Decimal.js` en `markExtractAsPaid`)
+Task: Auditoría y endurecimiento decimal (`NUMERIC(12,2)`, `COP`) del pago de extracto de tarjeta en `develop` (sin tocar `main`):
+1. `MarkExtractAsPaidSchema` (`src/lib/validations/finance.ts`): confirmado uso de `PositiveMoneySchema` con `Decimal.js` (`ROUND_HALF_UP`, máx. 2 decimales con coma o punto).
+2. `src/features/credit-cards/actions/statement-actions.ts` (`markExtractAsPaid`): reemplazados los `parseFloat(...)` del payload hacia `pay_credit_card_statement_atomic` (`finalAmountNum`, `calculatedPeriodTotalNum`, `managementFeeAppliedNum`, `statementTotalWithFeeNum`, `gmfNum`, `minimumPaymentNum`) por `Decimal.js` (`toDecimalPlaces(2, ROUND_HALF_UP).toNumber()`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión Decimales con Coma en Pago de Extracto)
+Task: Ampliación de `tests/unit/statement-payments.test.ts` (ahora `26` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Nuevas pruebas unitarias para `12345,67` y `12.345,67` en `copDecimalStringToCanonical`, `validateCustomPaymentAmount` y `MarkExtractAsPaidSchema` (rechazando `12345,678`), más verificación de `allowDecimals` y `copDecimalStringToCanonical` en `PayStatementDialog.tsx`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Coma Decimal `,` en "Monto a pagar" de `PayStatementDialog.tsx`)
+Task: Activación de `allowDecimals` en el pago personalizado de extracto de tarjeta en `src/features/credit-cards/components/PayStatementDialog.tsx` en `develop` (sin tocar `main`):
+1. `CopCurrencyInput` (`#custom_amount`): habilitado `allowDecimals` (`inputMode="decimal"`, coma `,` hasta 2 decimales, pasos de `1.000` en parte entera, `text-base md:text-xs`).
+2. Normalización inicial con `normalizeCopInitialValue(..., { allowDecimals: true })` para `minimum`, `statement_total`/`full` y `full_debt`.
+3. `effectiveAmountStr` y `validateCustomPaymentAmount` ahora convierten vía `copDecimalStringToCanonical` antes de `roundMoney`/validar, y `max` conserva centavos de la deuda total sin `Math.floor`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Precisión Decimal Exacta con `Decimal.js` en `markExtractAsPaid`)
+Task: Auditoría y endurecimiento decimal (`NUMERIC(12,2)`, `COP`) del pago de extracto de tarjeta en `develop` (sin tocar `main`):
+1. `MarkExtractAsPaidSchema` (`src/lib/validations/finance.ts`): confirmado uso de `PositiveMoneySchema` con `Decimal.js` (`ROUND_HALF_UP`, máx. 2 decimales con coma o punto).
+2. `src/features/credit-cards/actions/statement-actions.ts` (`markExtractAsPaid`): reemplazados los `parseFloat(...)` del payload hacia `pay_credit_card_statement_atomic` (`finalAmountNum`, `calculatedPeriodTotalNum`, `managementFeeAppliedNum`, `statementTotalWithFeeNum`, `gmfNum`, `minimumPaymentNum`) por `Decimal.js` (`toDecimalPlaces(2, ROUND_HALF_UP).toNumber()`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión Decimales con Coma en Pago de Extracto)
+Task: Ampliación de `tests/unit/statement-payments.test.ts` (ahora `26` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Nuevas pruebas unitarias para `12345,67` y `12.345,67` en `copDecimalStringToCanonical`, `validateCustomPaymentAmount` y `MarkExtractAsPaidSchema` (rechazando `12345,678`), más verificación de `allowDecimals` y `copDecimalStringToCanonical` en `PayStatementDialog.tsx`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Estado de Extractos en Pagos Parciales de Tarjeta de Crédito)
+Task: Auditoría de `Nu credito` (`3d07e6f3-c125-492e-b360-e8ce69ed9f56`) y corrección de `pay_credit_card_statement_atomic` / `recalculate_account_balance` / `statements_payment_rules` en `develop` (sin tocar `main`):
+1. **Diagnóstico confirmado en Supabase remoto (`faqflrvvzfqbilwakapn`):**
+   - El extracto `2026-11` (`total_amount = 365245.00`, cuotas `353245.00` + manejo `12000.00`) había quedado marcado con **`is_paid = true`** tras un `custom_payment` de `326339.00`, dejando **`38.906,00`** de remanente sin liquidar.
+   - `current_balance = 126483.00` refleja compras pendientes/posteriores (`2026-12-08` `$68.160`, `2026-11-15` cuota manejo `$12.000`, `2026-11-12` Movistar `$120.988`, `2026-10-19` antifaz 2 cuotas `$48.834`).
+   - Causa raíz: `pay_credit_card_statement_atomic` (`20260407000000`) insertaba/actualizaba `is_paid = TRUE` de forma fija incluso cuando `paid_amount < total_amount`, y la restricción `statements_payment_rules` no admitía `is_paid = FALSE` con `paid_amount > 0`.
+2. **Migración idempotente creada y aplicada en remoto (`HTTP 201`):**
+   - `supabase/migrations/20260414000000_statement_partial_payment_status.sql`
+   - `database/migrations/20260414000000_statement_partial_payment_status.sql`
+   - Paridad SHA256: `A5C81C4903F9F0D400A534C7CE80EF785D99A6C087A55A9D68E369E0D184FA43`.
+   - Amplía `statements_payment_rules` para admitir pagos parciales (`is_paid = FALSE`, `0 < paid_amount < total_amount`).
+   - Actualiza `recalculate_account_balance` para seguir descontando `paid_amount > 0` en abonos parciales sin perder precisión `NUMERIC(12,2)`.
+   - Actualiza `pay_credit_card_statement_atomic` (`SET search_path = ''`, `FOR UPDATE`, `ROUND(..., 2)`) para marcar `is_paid = TRUE` únicamente cuando `payment_type IN ('full', 'full_debt', 'statement_total')` o `paid_amount >= total_amount`.
+   - Corrige el extracto `2026-11` de `Nu credito` a `is_paid = false`, `paid_at = null`, manteniendo `paid_amount = 326339.00` y `current_balance = 126483.00` intactos + `NOTIFY pgrst, 'reload schema';`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Cálculo de Saldo Restante y Elegibilidad de Abonos Parciales en Extractos)
+Task: Alineación backend con el estado intermedio de abonos parciales en `develop` (sin tocar `main`):
+1. `src/lib/finance/statement-payments.ts`:
+   - Añadida función pura `calculateStatementBalanceStatus` (`Decimal.js`, `NUMERIC(12,2)`) que calcula `totalAmount`, `paidAmount`, `remainingAmount`, `isFullyPaid`, `isPartiallyPaid` e `isPending` (conservando `isPending = true` cuando `0 < paid < total` y `is_paid = false`).
+2. `src/features/credit-cards/actions/statement-actions.ts`:
+   - Fallback de `markExtractAsPaid`: ahora calcula `isFullyPaidFallback` (en vez de hardcodear `is_paid: true`) y usa `minimumPaymentNum` con `Decimal.js`.
+   - Fallback de `revertStatementPayment`: ahora permite revertir también abonos parciales (`is_paid = false` con `paid_amount > 0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Visibilidad de Extractos Parciales y CTA con Deuda Activa)
+Task: Actualización de `src/features/dashboard/components/InstallmentProjectionsCard.tsx` en `develop` (sin tocar `main`):
+1. Claves de extractos pagados indexadas por `${account_id}_${statement_month}` (sin colisiones entre tarjetas).
+2. Extractos con pago parcial (`is_paid = false`, `0 < paid_amount < total_amount`) permanecen en **Extractos Pendientes de Pago** con badge `ABONO PARCIAL`, monto `Ya abonado` y `Restante` calculados con `calculateStatementBalanceStatus` (`Decimal.js`).
+3. El mensaje *"¡Estás al día! No tienes extractos pendientes de pago"* solo aparece cuando `pendingStatements.length === 0 && totalActiveCardDebt <= 0`; si queda deuda activa en alguna tarjeta, muestra un bloque con botón para **Pagar / Abonar**.
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión de Pagos Parciales y Estado Vacío de Tarjeta)
+Task: Ampliación de `tests/unit/statement-payments.test.ts` (ahora `28` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Nuevas pruebas unitarias:
+   - Pago parcial (`365.245,00` - `326.339,00` = `38.906,00`) mantiene `isPending = true` e `isPartiallyPaid = true`.
+   - Pago total liquida a `remainingAmount = "0.00"` e `isFullyPaid = true`.
+   - Contrato en `InstallmentProjectionsCard.tsx`: guarda *"¡Estás al día!"* tras `totalActiveCardDebt > 0`, muestra `Abono parcial` y usa clave exacta `${s.account_id}_${s.statement_month}`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Estado de Extractos en Pagos Parciales de Tarjeta de Crédito)
+Task: Auditoría de `Nu credito` (`3d07e6f3-c125-492e-b360-e8ce69ed9f56`) y corrección de `pay_credit_card_statement_atomic` / `recalculate_account_balance` / `statements_payment_rules` en `develop` (sin tocar `main`):
+1. **Diagnóstico confirmado en Supabase remoto (`faqflrvvzfqbilwakapn`):**
+   - El extracto `2026-11` (`total_amount = 365245.00`, cuotas `353245.00` + manejo `12000.00`) había quedado marcado con **`is_paid = true`** tras un `custom_payment` de `326339.00`, dejando **`38.906,00`** de remanente sin liquidar.
+   - `current_balance = 126483.00` refleja compras pendientes/posteriores (`2026-12-08` `$68.160`, `2026-11-15` cuota manejo `$12.000`, `2026-11-12` Movistar `$120.988`, `2026-10-19` antifaz 2 cuotas `$48.834`).
+   - Causa raíz: `pay_credit_card_statement_atomic` (`20260407000000`) insertaba/actualizaba `is_paid = TRUE` de forma fija incluso cuando `paid_amount < total_amount`, y la restricción `statements_payment_rules` no admitía `is_paid = FALSE` con `paid_amount > 0`.
+2. **Migración idempotente creada y aplicada en remoto (`HTTP 201`):**
+   - `supabase/migrations/20260414000000_statement_partial_payment_status.sql`
+   - `database/migrations/20260414000000_statement_partial_payment_status.sql`
+   - Paridad SHA256: `A5C81C4903F9F0D400A534C7CE80EF785D99A6C087A55A9D68E369E0D184FA43`.
+   - Amplía `statements_payment_rules` para admitir pagos parciales (`is_paid = FALSE`, `0 < paid_amount < total_amount`).
+   - Actualiza `recalculate_account_balance` para seguir descontando `paid_amount > 0` en abonos parciales sin perder precisión `NUMERIC(12,2)`.
+   - Actualiza `pay_credit_card_statement_atomic` (`SET search_path = ''`, `FOR UPDATE`, `ROUND(..., 2)`) para marcar `is_paid = TRUE` únicamente cuando `payment_type IN ('full', 'full_debt', 'statement_total')` o `paid_amount >= total_amount`.
+   - Corrige el extracto `2026-11` de `Nu credito` a `is_paid = false`, `paid_at = null`, manteniendo `paid_amount = 326339.00` y `current_balance = 126483.00` intactos + `NOTIFY pgrst, 'reload schema';`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - BACKEND AGENT (Cálculo de Saldo Restante y Elegibilidad de Abonos Parciales en Extractos)
+Task: Alineación backend con el estado intermedio de abonos parciales en `develop` (sin tocar `main`):
+1. `src/lib/finance/statement-payments.ts`:
+   - Añadida función pura `calculateStatementBalanceStatus` (`Decimal.js`, `NUMERIC(12,2)`) que calcula `totalAmount`, `paidAmount`, `remainingAmount`, `isFullyPaid`, `isPartiallyPaid` e `isPending` (conservando `isPending = true` cuando `0 < paid < total` y `is_paid = false`).
+2. `src/features/credit-cards/actions/statement-actions.ts`:
+   - Fallback de `markExtractAsPaid`: ahora calcula `isFullyPaidFallback` (en vez de hardcodear `is_paid: true`) y usa `minimumPaymentNum` con `Decimal.js`.
+   - Fallback de `revertStatementPayment`: ahora permite revertir también abonos parciales (`is_paid = false` con `paid_amount > 0`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND AGENT (Visibilidad de Extractos Parciales y CTA con Deuda Activa)
+Task: Actualización de `src/features/dashboard/components/InstallmentProjectionsCard.tsx` en `develop` (sin tocar `main`):
+1. Claves de extractos pagados indexadas por `${account_id}_${statement_month}` (sin colisiones entre tarjetas).
+2. Extractos con pago parcial (`is_paid = false`, `0 < paid_amount < total_amount`) permanecen en **Extractos Pendientes de Pago** con badge `ABONO PARCIAL`, monto `Ya abonado` y `Restante` calculados con `calculateStatementBalanceStatus` (`Decimal.js`).
+3. El mensaje *"¡Estás al día! No tienes extractos pendientes de pago"* solo aparece cuando `pendingStatements.length === 0 && totalActiveCardDebt <= 0`; si queda deuda activa en alguna tarjeta, muestra un bloque con botón para **Pagar / Abonar**.
+Handoff status: COMPLETED
+
+### 2026-12-23 - QA VERIFIER AGENT (Regresión de Pagos Parciales y Estado Vacío de Tarjeta)
+Task: Ampliación de `tests/unit/statement-payments.test.ts` (ahora `28` pruebas) y verificación completa en `develop` (sin tocar `main`):
+1. Nuevas pruebas unitarias:
+   - Pago parcial (`365.245,00` - `326.339,00` = `38.906,00`) mantiene `isPending = true` e `isPartiallyPaid = true`.
+   - Pago total liquida a `remainingAmount = "0.00"` e `isFullyPaid = true`.
+   - Contrato en `InstallmentProjectionsCard.tsx`: guarda *"¡Estás al día!"* tras `totalActiveCardDebt > 0`, muestra `Abono parcial` y usa clave exacta `${s.account_id}_${s.statement_month}`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Punto `.` Móvil como Coma Decimal y Auditoría Cero Truncamiento en Extractos)
+Task: Verificación final de decimales exactos en pagos de extracto en `develop` (sin tocar `main`):
+1. `src/components/shared/CopCurrencyInput.tsx`: en modo `allowDecimals`, pulsar `.` en teclados móviles (iOS/Android) o ingresar un punto decimal vía IME ahora inserta/convierte a `,` decimal (única, máx. 2 decimales) sin perder foco ni cursor.
+2. Auditoría de `src/features/credit-cards/actions/` y `src/lib/validations/`: **0** ocurrencias de `z.number().int()`, `parseInt`, `Math.round`, `Math.floor` o `Math.ceil` en el flujo de pago de extracto; `MarkExtractAsPaidSchema` (`PositiveMoneySchema`) y `markExtractAsPaid` (`pay_credit_card_statement_atomic`) preservan 2 decimales exactos con `Decimal.js`.
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB & BACKEND AGENTS (COMMIT Conciliación `Nu credito` y Auditoría `Nu ahorros`)
+Task: Ejecución del `COMMIT` aprobado para `Nu credito` (`3d07e6f3-c125-492e-b360-e8ce69ed9f56`) y auditoría de solo lectura de extractos futuros y `Nu ahorros` en Supabase `faqflrvvzfqbilwakapn`:
+1. **`COMMIT` ejecutado (`HTTP 201`):**
+   - `initial_balance`: `35.000,00` → **`30.000,00`**, `closing_day = 15`, `payment_due_day = 4`, `credit_limit = 2.000.000,00`.
+   - Corregida `transaction_date` del abono de `326.339,00` (`ea4b8602-4cc9-4911-9a53-77bb840f7382`) a `2026-11-27`.
+   - Insertados 5 cargos faltantes sin duplicar `Ara / Jeronimo Martins 68.160,00` (`Dollarcity 45.000`, `Classic Jeans 170.000`, `Rifle Unico 138.680`, `Jeronimo Martins 19.640`, `Cuota de manejo 12.000`).
+   - Cerrado `EXTRACTO 2026-11` (`365.245,00`, `is_paid = true`) y alineado `EXTRACTO 2026-12` (`477.897,00`, `closing_date = 2026-12-15`, `due_date = 2027-01-04`, `is_paid = false`).
+   - Verificación post-COMMIT: **`Nu credito = 477.897,00` (`diff = 0.00`)**; `Bancolombia = 171.224,17`, `Nequi = 1.172,90` y `Efectivo = 250.000,00` sin cambios (`diff = 0.00`).
+2. **Auditoría de solo lectura (sin mutar):**
+   - Extractos futuros `2027-01`..`2027-03` (`10.000,00` c/u = `30.000,00`, `is_paid = true`, creados el `2026-11-17` con `payment_account_id = null`, notas `Banco Popular` / `Plata mia`).
+   - `Nu ahorros` (`44e497d5-29cd-4919-86d4-534efdafda2c`): solo 2 movimientos (`-2.000.000,00` préstamo a tía Liz `2026-10-26` + `36.061,60` mensualidad `2026-10-27` = `-1.963.938,40`), `initial_balance = 0.00`, `current_balance = 39.035,15` (`diff = +2.002.973,55`).
+Handoff status: COMPLETED
+
+### 2026-12-23 - DB AGENT (Conciliación `Nu ahorros` en `0,52` y Cierre 5/5 Cuentas `diff = 0.00`)
+Task: Dry-run (`ROLLBACK`) + `COMMIT` en Supabase remoto (`faqflrvvzfqbilwakapn`, sin tocar `main`):
+1. **`Nu ahorros` (`44e497d5-29cd-4919-86d4-534efdafda2c`):**
+   - `initial_balance` ajustado a **`1.963.938,92`** (`0.52 - (-1963938.40)`).
+   - Dry-run confirmó `simulated_balance = 0.52`.
+   - `COMMIT` + `recalculate_account_balance` dejó `current_balance = 0.52`, **`diff = 0.00`**.
+2. **Verificación 5/5 cuentas (`user_id = 03adb4ba-160d-44f2-8d5d-404f53584217`):**
+   - `Bancolombia`: `171.224,17` (`diff = 0.00`)
+   - `Nequi`: `1.172,90` (`diff = 0.00`)
+   - `Nu ahorros`: **`0,52`** (`diff = 0.00`)
+   - `Efectivo`: `250.000,00` (`diff = 0.00`)
+   - `Nu credito`: **`477.897,00`** (`diff = 0.00`)
+3. **Estado de `EXTRACTO 2026-12` (`477.897,00` COP):**
+   - Listo para liquidar desde la app (o RPC `pay_credit_card_statement_atomic`): al registrar el pago completo de `477.897,00`, `Nu credito` quedará con saldo adeudado **`0,00`** y sin extractos pendientes para el siguiente corte.
+Handoff status: COMPLETED
+
+### 2026-12-23 - FRONTEND & BACKEND AGENTS (Cuota de Manejo en Saldo Adeudado Solo Tras el Corte)
+Task: Alineación de `Saldo actual adeudado` en `CreditCardsClientView.tsx` con `closing_date` (`America/Bogota`) en `develop` (sin tocar `main`):
+1. `Nu credito` ya tiene `current_balance = 477.897,00` (`diff = 0.00`) en Supabase tras eliminar el gasto de prueba `Test` (`1.000.000,00`, `10` cuotas); la cuota de manejo (`12.000,00`, `2026-12-13`) ya está contabilizada en `accounts.current_balance`.
+2. Añadida función pura `calculateEffectiveCardDebt` (`Decimal.js`) en `src/lib/finance/statement-payments.ts` y conectada en `CreditCardsClientView.tsx`:
+   - Antes del corte (`today < closing_date`): no suma cuota proyectada no facturada.
+   - Después del corte (`today >= closing_date` con extracto abierto y `management_fee_amount > 0`): refleja el total exigible sin duplicar la cuota si ya está incluida en `current_balance`.
+3. Añadida prueba unitaria pre-corte, post-corte sin contabilizar y post-corte ya contabilizada en `tests/unit/statement-payments.test.ts` (`29` pruebas).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.5.3 + Cierre Completo Lote Semanal & Base OCR)
