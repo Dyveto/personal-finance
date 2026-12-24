@@ -150,6 +150,9 @@ Verify:
 - No unresolved TODOs affecting core functionality.
 - No accidental duplicate calculations.
 - No hydration errors introduced by implementation.
+- **Render & Hydration Resilience:** Check critical routes and modals for SSR/CSR mismatches (dates in `America/Bogota`, browser-only APIs guarded behind `useEffect`/mounted checks, and visible fallback/ErrorBoundary UI on failure).
+- **Explicit Browser Verification Status:** If live browser/viewport testing (e.g. `390px` mobile / Safari iOS) could not be executed in the current environment, explicitly report **`NO VERIFICADO EN NAVEGADOR`** instead of implying visual verification passed.
+- **Residue Scan (Pre-PR / Release Gate):** Scan `src/` for leftover `[TEMP DIAG`, debug `console.log(`, and unresolved `TODO`/`FIXME` entries.
 
 ## 6. FAILURE AND CORRECTION LOOP
 
@@ -177,14 +180,20 @@ After three unsuccessful correction attempts on the same bug:
 - Explain the remaining issue.
 - Request human intervention.
 
-## 7. FINAL VERIFICATION
+## 7. FINAL VERIFICATION (2-TIER POLICY)
 
-Run the complete suite in this order:
+- **Quick Iteration** (scoped/minor edits during active development):
+  1. `npx tsc --noEmit`
+  2. `npm run lint` (or `npx eslint <touched files>`)
+  3. `npx vitest run <relevant test files>`
 
-1. npx tsc --noEmit
-2. npm run lint
-3. npx vitest run
-4. npm run build
+- **Release Close / Pre-PR** (`develop` → `main` or end of batch):
+  1. `npx tsc --noEmit`
+  2. `npm run lint`
+  3. `npx vitest run` (full suite)
+  4. `npm run build`
+  5. Residue scan in `src/`: `[TEMP DIAG`, debug `console.log(`, unresolved `TODO`/`FIXME`
+  6. Update `.agents-team/BOARD.md` with exact exit codes and findings
 
 Record exact exit codes.
 

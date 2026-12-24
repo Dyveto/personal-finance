@@ -148,6 +148,8 @@ tests/
 - Los errores internos no deben revelar información sensible.
 - Registrar errores de forma útil para depuración.
 - No exponer SQL, tokens o secretos al usuario.
+- **Anti-caída de pantalla (Resiliencia UI):** Toda ruta principal y modal crítico debe contar con `ErrorBoundary` o fallback visible en español (sin pantallas en negro/blanco sin recuperación).
+- **Sanitización de errores RPC/red:** Prohibido propagar `rpcError?.message`, códigos SQLSTATE o errores crudos de PostgreSQL/Supabase al cliente; devolver siempre mensajes genéricos en español y conservar el detalle técnico únicamente en logs de servidor.
 
 ## 10. ARQUITECTURA FINANCIERA
 
@@ -160,6 +162,7 @@ tests/
 - Utilizar el calendario real de cada mes.
 - Las cuotas deben conservar exactamente el valor total de la compra.
 - Una compra diferida no debe contabilizarse como gasto completo y además sumar sus cuotas como gastos independientes.
+- **Consistencia DB y Backend:** Toda prueba o conciliación de mutación SQL debe ejecutarse primero con `BEGIN; ... ROLLBACK;`. Mantener paridad SHA256 entre `supabase/migrations/` y `database/migrations/`, limpiar sobrecargas RPC obsoletas (`DROP FUNCTION IF EXISTS` + `NOTIFY pgrst, 'reload schema';`), validar coherencia de fechas/cuotas/extractos y confirmar `diff = 0.00` tras cambios contables.
 
 ## 11. COORDINACIÓN MULTIAGENTE
 
@@ -190,6 +193,19 @@ Después de modificar archivos:
 ## 12. REGLA DE CALIDAD
 
 No declarar una tarea terminada únicamente porque el código fue escrito.
+
+### Política de 2 Niveles de Verificación
+
+1. **Iteración rápida** (ajustes menores o cambios acotados durante desarrollo):
+   - `npx tsc --noEmit`
+   - `npm run lint` (o `npx eslint <archivos tocados>`)
+   - `npx vitest run <archivos relevantes>`
+2. **Cierre de entrega / pre-PR** (`develop` → `main` o cierre de lote):
+   - `npx tsc --noEmit`
+   - `npm run lint`
+   - `npx vitest run` (suite completa)
+   - `npm run build`
+   - Escaneo de residuos en `src/`: `console.log(`, `[TEMP DIAG`, `TODO`, `FIXME`
 
 Una tarea se considera terminada cuando:
 - Compila.

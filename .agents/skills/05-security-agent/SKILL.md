@@ -40,7 +40,7 @@ Execute systematic audits across the following 5 mandatory pillars:
 - **IDOR / BOLA Prevention:** Server Actions must NEVER accept `user_id` from client inputs. Query filters must always combine target entity ID and authenticated `user.id`.
 - **Administrative Privileges (`service_role`):** `createAdminClient()` and `SUPABASE_SERVICE_ROLE_KEY` must NEVER be bundled in client code, and must NEVER be exposed in public Server Actions without explicit admin authorization checks.
 - **SQL Injection:** Prohibit raw string concatenation in queries or stored procedures. All inputs must be parameterized or validated via Zod.
-- **Error Handling & Information Disclosure:** Never leak stack traces, raw PostgreSQL errors, SQLSTATE codes, internal database schemas or auth tokens to the client UI.
+- **Error Handling & Information Disclosure:** Never leak stack traces, raw PostgreSQL errors, SQLSTATE codes, internal database schemas or auth tokens to the client UI. **Strictly prohibit returning raw `rpcError?.message` (or raw Supabase/PostgREST error messages) directly to the client**; log technical details server-side only and return generic, user-friendly Spanish messages.
 
 ### Domain 2: Authentication, Passwords and Brute-Force
 - **Session Transport:** Use `@supabase/ssr` with cryptographically signed cookies (`httpOnly: true`, `secure: true`, `sameSite: "lax"`).

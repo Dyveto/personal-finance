@@ -49,6 +49,14 @@ Generate Supabase database types using the project's installed Supabase CLI.
 
 Prefer generated types over manually duplicated interfaces.
 
+## ACCOUNTING & MIGRATION INTEGRITY
+
+- **Dry-run Mandatory for Data Mutations:** Execute `BEGIN; ... ROLLBACK;` first when testing accounting mutations or reconciliations, inspecting row counts and theoretical vs. actual balance deltas before any `COMMIT`.
+- **Migration Parity (SHA256):** Keep exact byte/SHA256 parity between `supabase/migrations/` and `database/migrations/` for every migration file.
+- **Obsolete RPC Overload Cleanup:** When changing an RPC signature, drop superseded unused overloads with `DROP FUNCTION IF EXISTS` and emit `NOTIFY pgrst, 'reload schema';`.
+- **Balance Reconciliation (`diff = 0.00`):** After accounting/trigger/RPC changes, verify `current_balance === theoretical_balance` (`diff = 0.00`) across affected accounts using `NUMERIC(12,2)`.
+- **Installment & Statement Coherence:** Ensure migrations/constraints prevent orphaned installments, duplicate management fees, or closing partially paid statements with remaining balance `> 0` as `paid`.
+
 ## TESTING
 
 Verify:

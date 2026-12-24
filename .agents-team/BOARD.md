@@ -3006,7 +3006,6 @@ Task: Advertencia en UI, guardrail backend y prevención de desfase en proyeccio
 4. `tests/unit/installment-history-and-interest.test.ts`: añadidas pruebas unitarias para compra normal, compra con tolerancia cerca del corte y compra con cuotas avanzadas + fecha incoherente (y anclaje de `6/10`..`10/10`).
 Handoff status: COMPLETED
 
-<<<<<<< HEAD
 ### 2026-12-23 - DB & BACKEND AGENTS (Cierre `[SEC-TRANSFER-01]` y Eliminación de Sobrecargas Legadas RPC)
 Task: Limpieza técnica residual en `develop` (sin tocar `main`):
 1. `[SEC-TRANSFER-01]` (`src/features/transactions/actions/transaction-actions.ts`):
@@ -3016,8 +3015,92 @@ Task: Limpieza técnica residual en `develop` (sin tocar `main`):
    - Verificado en Supabase remoto (`faqflrvvzfqbilwakapn`) que las firmas vigentes de **14** y **18** parámetros siguen intactas.
 Handoff status: COMPLETED
 
-=======
->>>>>>> 823e01a46c21c366f7577a3bd22ab6ec7afe42c0
+### 2026-12-24 - FRONTEND AGENT (Rediseño Compacto y Cero Desborde Horizontal en Modales)
+Task: Rediseño compacto del modal de transacción y auditoría/endurecimiento de `overflow-x-hidden` en modales hermanos en `develop` (sin tocar `main`):
+1. `src/features/transactions/components/TransactionForm.tsx`:
+   - Contenedor `<form>` y grid/flex hijos acotados con `w-full max-w-full min-w-0 overflow-x-hidden box-border` y `break-words`/`truncate` en labels y chips para evitar scroll horizontal en móvil (`390px`).
+   - `Tipo de Movimiento`: `Gasto / Compra` e `Ingreso` como dos botones principales iguales (`grid-cols-2`), y `Transferir entre cuentas` movido a un checkbox/toggle discreto debajo (manteniendo toda la lógica de transferencias y bloqueo en tarjetas de crédito).
+   - `amount` (`CopCurrencyInput`): sin `placeholder` ni botones stepper (`showStepButtons={false}`), conservando `allowDecimals` con coma `,` y referencia `COP`.
+   - `transaction_date`: altura compacta `h-10`, `w-full max-w-full min-w-0 block appearance-none text-base md:text-xs`.
+   - Categorías convertidas en desplegable multi-selección compacto (trigger con resumen/conteo, búsqueda opcional si > 6 categorías, cierre por botón **Listo**, clic fuera o `Escape`), preservando chips removibles, estrella de categoría principal y `+ Nueva categoría`.
+   - Tipografía unificada y legible con `text-base md:text-xs` (`>= 16px` en móvil) en `#description` y `#notes` para evitar auto-zoom.
+2. `src/components/ui/dialog.tsx`: añadidos `overflow-x-hidden box-border` al `DialogContent` base.
+3. Auditoría y corrección de modales hermanos (`w-[calc(100vw-1.5rem)]`, `max-h-[*dvh]`, `overflow-y-auto overflow-x-hidden box-border`):
+   - `src/features/transactions/components/TransactionsClientView.tsx` (modales Crear y Editar).
+   - `src/features/transactions/components/SmsTransactionModal.tsx`.
+   - `src/features/transactions/components/TransactionDetailsDialog.tsx`.
+   - `src/features/accounts/components/AccountPocketsDialog.tsx`.
+   - `src/features/credit-cards/components/PayStatementDialog.tsx`.
+   - `src/features/dashboard/components/WelcomeHubManagerModal.tsx`.
+   - `src/features/dashboard/components/InstallmentProjectionsCard.tsx`.
+   - `src/features/loans/components/LoansDialog.tsx`.
+   - `src/features/categories/components/CategoriesClientView.tsx` (3 modales).
+   - `src/components/shared/ConfirmDeleteDialog.tsx`.
+   - *(Ya acotados previamente con `overflow-hidden`: `AccountsClientView.tsx` y `CreditCardsClientView.tsx`.)*
+Handoff status: COMPLETED
+
+### 2026-12-24 - FRONTEND AGENT (Ajuste Tipográfico Móvil, Margen Real y Categorías Planas en Modal de Transacción)
+Task: Refinamiento exacto del modal de transacción en `develop` (sin tocar `main`):
+1. `src/features/transactions/components/TransactionsClientView.tsx` (modales Crear y Editar):
+   - Margen exterior real en móvil (`left-0 right-0 translate-x-0 mx-3 sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:mx-auto max-w-[calc(100vw-1.5rem)] sm:max-w-lg`) con `overflow-x-hidden` y `p-5 sm:p-6`.
+   - Jerarquía tipográfica móvil legible: `DialogTitle` `text-xl`, `DialogDescription` `text-sm`.
+2. `src/features/transactions/components/TransactionForm.tsx`:
+   - Escala tipográfica móvil: labels `text-sm font-medium`, inputs/selects/botones `text-base` (`16px`), ayudas/notas mínimo `text-xs` (`12px`) con mayor contraste.
+   - `Monto` y `Fecha` lado a lado (`grid-cols-[minmax(0,1fr)_156px] sm:grid-cols-2 gap-3`), manteniendo ancho estable de `Fecha` y sin `placeholder` ni steppers en `Monto` (con `allowDecimals` coma y `COP`).
+   - Categorías planas en desplegable multi-selección: eliminada toda distinción de "categoría principal" (`Star`, badge `Principal` y `setPrimaryCategory`); todas las chips comparten el mismo peso visual y el desplegable cierra con **Listo**, clic fuera o `Escape`.
+   - Tipo de movimiento: `Gasto / Compra` e `Ingreso` como botones grandes `h-11 text-base font-bold` en fila + `Transferir entre cuentas` como checkbox compacto debajo.
+3. `src/components/shared/CopCurrencyInput.tsx`: añadida prop opcional `inputClassName` (manteniendo `text-base md:text-xs` por defecto).
+Handoff status: COMPLETED
+
+### 2026-12-24 - FRONTEND AGENT (Safe Area iOS/Safari y Compatibilidad Cross-Browser)
+Task: Safe area superior/lateral/inferior y eliminación de `100vh`/`h-screen`/`min-h-screen` en `develop` (sin tocar `main`, textos del dashboard ni lógica de cuotas):
+1. `src/app/layout.tsx`: confirmado `viewportFit: "cover"`; actualizado `<html>` y `<body>` a `min-h-dvh overflow-x-clip`.
+2. `src/app/globals.css`: `html, body` con `min-height: 100dvh`, `overflow-x: clip`, `text-size-adjust: 100%`; `touch-action: manipulation` en controles interactivos; `background-attachment: scroll` en móvil (`fixed` solo `>= md`) para evitar bandas planas en Safari iOS; utilidades `.touch-scroll` (`-webkit-overflow-scrolling: touch`), `.safe-header` y `.safe-main` con fallbacks `max(..., env(safe-area-inset-*))`.
+3. `src/components/layout/Header.tsx`: `safe-header` + `min-h-[calc(4rem+env(safe-area-inset-top))]`, `[-webkit-backdrop-filter:blur(12px)]` y `min-w-0`/`truncate` para proteger menú hamburguesa, logo, título y notificaciones bajo el notch / Dynamic Island.
+4. `src/components/layout/DashboardShell.tsx`, `src/components/layout/Sidebar.tsx` y `src/app/(auth)/layout.tsx`: reemplazados `h-screen` y `min-h-screen` por `min-h-dvh` / `h-dvh`, añadidos insets `safe-area-inset-{top,bottom,left,right}` en drawer móvil, botón cerrar, `<main>` y auth layout, más `.touch-scroll`.
+5. `src/components/ui/dialog.tsx` y `src/features/transactions/components/TransactionsClientView.tsx`: `max-h` y `max-w` calculados con `100dvh` y `env(safe-area-inset-*)` + `.touch-scroll`.
+Handoff status: COMPLETED
+
+### 2026-12-24 - FRONTEND AGENT (Modal de Personalización del Dashboard, Cobertura Total y Sección Ocultos)
+Task: Corrección de layout móvil del modal de personalización, sincronización de catálogo con todas las secciones actuales y sección explícita de **Ocultos** en `develop` (sin tocar `main`):
+1. `src/lib/validations/finance.ts` (`DEFAULT_DASHBOARD_WIDGET_ORDER`) y `src/features/dashboard/components/WelcomeHubManagerModal.tsx` (`WIDGET_METADATA`):
+   - Sincronizados los 8 bloques actuales del dashboard: `kpi_summary`, `period_metrics` (*Promedio diario, Te quedó, Te deben, Gastos de trabajo*), `period_records` (*Récords del período*), `pockets_summary` (*Bolsillos en Cuentas*), `financial_charts`, `installment_projections`, `active_accounts` y `recent_transactions`.
+2. `src/features/dashboard/components/WelcomeHubManagerModal.tsx`:
+   - Contenedor móvil acotado (`mx-3 sm:mx-auto max-w-[calc(100vw-max(1.5rem,env(safe-area-inset-left))-max(1.5rem,env(safe-area-inset-right)))] sm:max-w-xl max-h-[calc(100dvh-...)] overflow-x-hidden overflow-y-auto touch-scroll`), filas responsivas `min-w-0` sin textos/botones cortados y sección interna **Secciones ocultas** con botón **Mostrar**.
+3. `src/features/dashboard/components/widgets/DashboardMetricsSummary.tsx`:
+   - Añadida prop opcional `section?: "all" | "metrics" | "records" | "pockets"` para renderizar cada bloque de manera independiente dentro de `WidgetWrapper`.
+4. `src/features/dashboard/components/WelcomeHubDashboard.tsx`:
+   - Integrados `period_metrics`, `period_records` y `pockets_summary` dentro del flujo reordenable/ocultable (con compatibilidad automática para layouts guardados previamente con 5 IDs).
+   - Añadida sección visible **Ocultos (N)** en modo **Editar** con botón **Restaurar** por cada bloque y **Mostrar todos**.
+Handoff status: COMPLETED
+
+### 2026-12-24 - FRONTEND AGENT (Eliminación de Promedio Diario y Etiqueta Gastos Reembolsables)
+Task: Ajustes de métricas y etiquetas en el dashboard en `develop` (sin tocar `main`):
+1. `src/features/dashboard/components/widgets/DashboardMetricsSummary.tsx`: eliminada la tarjeta **Promedio diario** (grid ajustado a `lg:grid-cols-3` e import `CalendarDays` removido) y renombrada **Gastos de trabajo** → **Gastos reembolsables**.
+2. `src/features/dashboard/components/FinancialCharts.tsx`: eliminada la tarjeta **Promedio diario** reactiva al período (manteniendo **Te quedó**) y renombrada **Gastos de trabajo** → **Gastos reembolsables**.
+3. `src/features/dashboard/components/WelcomeHubManagerModal.tsx`: actualizada la descripción de `period_metrics` a `"Te quedó, Te deben (préstamos) y gastos reembolsables"`.
+Handoff status: COMPLETED
+
+### 2026-12-24 - FRONTEND AGENT (Etiqueta de Cuotas Exclusiva para Tarjetas de Crédito)
+Task: Restringir el badge de cuotas (`1 cuota` / `N cuotas`) en `TransactionDetailsDialog.tsx` únicamente a cuentas `credit_card` (`isCredit`) en `develop` (sin tocar `main`).
+Handoff status: COMPLETED
+
+### 2026-12-24 - QA, FRONTEND & SECURITY AGENTS (Endurecimiento de Reglas, Contrato Visual Safari/iOS y Gates Anti-Rotura)
+Task: Actualización de reglas, tokens visuales, skills y workflows en `develop` (sin tocar `main`):
+1. `.agents-team/DESIGN.md`: añadida sección **5. Contrato Visual & Safari/iOS** (tokens día/noche, tipografía móvil mínima `>= 16px` en inputs, `viewport-fit=cover`, `env(safe-area-inset-*)`, `dvh`/`svh`, `min-w-0`/`max-w-full`/`overflow-x-clip`, cero scroll horizontal en `390px`).
+2. `.agents/rules/global-architecture.md`: añadida política de **2 niveles de verificación** (iteración rápida vs. cierre/pre-PR con `build` y escaneo de residuos), regla anti-caída (`ErrorBoundary`/fallback visible) y prohibición de propagar `rpcError?.message` crudo.
+3. `.agents/skills/03-frontend-agent/SKILL.md` y `.agent/workflows/03-frontend-agent.md`: añadido checklist pre-cierre (Safari/WebKit, modales, estados carga/error, contraste y móvil).
+4. `.agents/skills/04-qa-verifier-agent/SKILL.md` y `.agent/workflows/04-qa-verifier-agent.md`: añadido chequeo de render/hidratación, escaneo de residuos y reporte explícito `NO VERIFICADO EN NAVEGADOR` cuando no hay prueba visual en vivo.
+5. `.agents/skills/05-security-agent/SKILL.md` y `.agents/skills/02-backend-agent/SKILL.md`: reforzada la prohibición de exponer `rpcError?.message` / SQLSTATE crudos al cliente.
+Handoff status: COMPLETED
+
+### 2026-12-24 - DB, BACKEND, FRONTEND & QA AGENTS (Alineación Final de Reglas, Targets Táctiles, Integridad DB y Política 2 Niveles)
+Task: Refinamiento coordinado de reglas y skills en `develop` (sin tocar `main`):
+1. `.agents-team/DESIGN.md` y `.agents/skills/03-frontend-agent/SKILL.md`: cuerpo `text-sm` (14px), inputs/selects/botones `text-base` (16px), sin micro-textos `< 12px` (salvo badges puntuales), targets táctiles `>= 44px` (`h-11`), aire lateral real (`px-4`/`mx-3`), `viewport-fit=cover`, `env(safe-area-inset-*)`, `min-h-dvh`, `min-w-0` y `overflow-x-clip`.
+2. `.agents/skills/01-db-agent/SKILL.md`, `.agents/skills/02-backend-agent/SKILL.md` y `.agents/rules/global-architecture.md`: `BEGIN`/`ROLLBACK` obligatorio en pruebas de mutación SQL, paridad SHA256 en migraciones, limpieza de sobrecargas RPC obsoletas, coherencia de cuotas/extractos y verificación `diff = 0.00` tras cambios contables.
+3. `.agents/skills/04-qa-verifier-agent/SKILL.md`: formalizada política de 2 niveles (iteración rápida vs. cierre pre-PR con `vitest`, `build`, grep de residuos y actualización de `BOARD.md`).
+Handoff status: COMPLETED
+
 # 10. FINAL RELEASE GATE
 
 Release Status: UNBLOCKED / APPROVED (develop - v1.6.0 listo para PR/merge hacia main)

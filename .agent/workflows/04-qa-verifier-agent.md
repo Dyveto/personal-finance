@@ -25,6 +25,10 @@ Expected exit code for every command: 0.
 Inspect financial calculations, installments, billing dates,
 RLS and cross-user isolation.
 
+Audit critical routes and modals for render/hydration risks (client-only APIs, timezone-sensitive formatting, visible error fallbacks) and scan `src/` for `[TEMP DIAG`, debug `console.log(`, or unresolved `TODO`/`FIXME`.
+
+If live browser/mobile testing (`390px` / Safari iOS) was not performed, explicitly report **`NO VERIFICADO EN NAVEGADOR`** in the QA summary and `BOARD.md`.
+
 If anything fails:
 - Record the bug in BOARD.md.
 - Assign the responsible agent.

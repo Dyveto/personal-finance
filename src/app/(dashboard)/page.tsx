@@ -1,3 +1,4 @@
+import { createClient } from "@/lib/supabase/server";
 import { listAccounts } from "@/features/accounts/actions/account-actions";
 import { listTransactions } from "@/features/transactions/actions/transaction-actions";
 import { listCategories } from "@/features/categories/actions/category-actions";
@@ -18,8 +19,10 @@ import {
 import { WelcomeHubDashboard } from "@/features/dashboard/components/WelcomeHubDashboard";
 
 export default async function DashboardPage() {
+  const supabase = createClient();
   // Consumir Server Actions concurrentemente
   const [
+    authUserResult,
     accountsResult,
     transactionsResult,
     categoriesResult,
@@ -28,6 +31,7 @@ export default async function DashboardPage() {
     loansResult,
     pocketsResult,
   ] = await Promise.all([
+    supabase.auth.getUser(),
     listAccounts(),
     listTransactions({ limit: 300 }),
     listCategories(),
@@ -37,11 +41,15 @@ export default async function DashboardPage() {
     listAccountPockets(),
   ]);
 
+  const userId = authUserResult.data?.user?.id ?? null;
   const accounts = accountsResult.success ? accountsResult.data : [];
   const transactions = transactionsResult.success ? transactionsResult.data : [];
   const categories = categoriesResult.success ? categoriesResult.data : [];
   const statements = statementsResult.success ? statementsResult.data : [];
   const initialLayout = layoutResult.success ? layoutResult.data : null;
+  const layoutLoadError =
+    !layoutResult.success &&
+    !(typeof layoutResult.error === "string" && layoutResult.error.includes("Unauthorized"));
   const loans = loansResult.success ? loansResult.data : [];
   const pockets = pocketsResult.success ? pocketsResult.data : [];
   const allRepayments = loans.flatMap((l) => l.repayments || []);
@@ -175,11 +183,13 @@ export default async function DashboardPage() {
 
   return (
     <WelcomeHubDashboard
+      userId={userId}
       accounts={accounts}
       transactions={transactions}
       categories={categories}
       statements={statements}
       initialLayout={initialLayout}
+      layoutLoadError={layoutLoadError}
       loans={loans}
       pocketsSummary={pocketsSummary}
       dashboardMetrics={dashboardMetrics}

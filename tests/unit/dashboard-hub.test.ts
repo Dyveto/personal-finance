@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_DASHBOARD_WIDGET_ORDER } from "@/lib/validations/finance";
+import {
+  DEFAULT_DASHBOARD_WIDGET_ORDER,
+  reconcileDashboardLayout,
+} from "@/lib/validations/finance";
 import { WIDGET_METADATA } from "@/features/dashboard/components/WelcomeHubManagerModal";
 
 describe("PlayStation 5 Welcome Hub: Dashboard Layout & Reordering Logic", () => {
@@ -107,6 +110,44 @@ describe("PlayStation 5 Welcome Hub: Dashboard Layout & Reordering Logic", () =>
       const order = ["kpi_summary", "financial_charts", "active_accounts"];
       const showAll = (all: string[]) => [...all];
       expect(showAll(order)).toEqual(order);
+    });
+  });
+
+  describe("reconcileDashboardLayout anti-reappearance rule", () => {
+    it("never re-injects explicitly hidden widgets when reconciling", () => {
+      const reconciled = reconcileDashboardLayout(
+        {
+          widget_order: ["kpi_summary", "financial_charts", "active_accounts"],
+          visible_widgets: ["kpi_summary", "financial_charts"],
+          hidden_widgets: ["financial_charts"],
+          collapsed_widgets: [],
+        },
+        ["kpi_summary", "financial_charts", "active_accounts", "new_widget"]
+      );
+
+      // financial_charts stays hidden even though it appeared in visible_widgets
+      expect(reconciled.hidden_widgets).toContain("financial_charts");
+      expect(reconciled.visible_widgets).not.toContain("financial_charts");
+      // active_accounts was in widget_order but not in visible_widgets -> remains hidden
+      expect(reconciled.hidden_widgets).toContain("active_accounts");
+      expect(reconciled.visible_widgets).not.toContain("active_accounts");
+      // genuinely new widget is appended and visible
+      expect(reconciled.widget_order).toContain("new_widget");
+      expect(reconciled.visible_widgets).toContain("new_widget");
+    });
+
+    it("preserves legacy saved layouts where hidden widgets were omitted from visible_widgets", () => {
+      const reconciled = reconcileDashboardLayout(
+        {
+          widget_order: ["kpi_summary", "financial_charts", "recent_transactions"],
+          visible_widgets: ["kpi_summary"],
+          collapsed_widgets: [],
+        },
+        ["kpi_summary", "financial_charts", "recent_transactions", "pockets_summary"]
+      );
+
+      expect(reconciled.visible_widgets).toEqual(["kpi_summary", "pockets_summary"]);
+      expect(reconciled.hidden_widgets).toEqual(["financial_charts", "recent_transactions"]);
     });
   });
 });

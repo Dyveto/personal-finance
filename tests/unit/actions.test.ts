@@ -1832,8 +1832,10 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
       const result = await getDashboardLayout();
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.data.widget_order).toEqual(["recent_transactions", "kpi_summary"]);
-        expect(result.data.visible_widgets).toEqual(["recent_transactions"]);
+        expect(result.data.widget_order.slice(0, 2)).toEqual(["recent_transactions", "kpi_summary"]);
+        expect(result.data.hidden_widgets).toContain("kpi_summary");
+        expect(result.data.visible_widgets).toContain("recent_transactions");
+        expect(result.data.visible_widgets).not.toContain("kpi_summary");
         expect(result.data.collapsed_widgets).toEqual(["kpi_summary"]);
       }
     });
@@ -1873,7 +1875,7 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
       );
     });
 
-    it("should fallback to DEFAULT_DASHBOARD_LAYOUT if stored data is corrupted", async () => {
+    it("should return error without overwriting with defaults if stored data is corrupted", async () => {
       mockGetUser.mockResolvedValueOnce({
         data: { user: { id: validUserId } },
         error: null,
@@ -1895,10 +1897,7 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
       mockFrom.mockReturnValueOnce({ select: mockSelect });
 
       const result = await getDashboardLayout();
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data).toEqual(DEFAULT_DASHBOARD_LAYOUT);
-      }
+      expect(result.success).toBe(false);
     });
 
     it("should reject saveDashboardLayout when user is not authenticated", async () => {
@@ -1950,12 +1949,17 @@ describe("Server Actions: statement-actions.ts (markExtractAsPaid)", () => {
       const result = await saveDashboardLayout(validLayout);
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.data.widget_order).toEqual(["financial_charts", "kpi_summary"]);
+        expect(result.data.widget_order.slice(0, 2)).toEqual(["financial_charts", "kpi_summary"]);
+        expect(result.data.hidden_widgets).toEqual([]);
       }
       expect(mockUpsert).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: validUserId,
-          dashboard_layout: validLayout,
+          dashboard_layout: expect.objectContaining({
+            widget_order: expect.arrayContaining(["financial_charts", "kpi_summary"]),
+            visible_widgets: expect.arrayContaining(["financial_charts", "kpi_summary"]),
+            hidden_widgets: [],
+          }),
         }),
         { onConflict: "user_id" }
       );

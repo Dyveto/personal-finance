@@ -85,7 +85,7 @@ export function TransactionDetailsDialog({
 
   return (
     <Dialog open={Boolean(transaction)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="tx-details-dialog-mobile w-[calc(100vw-2rem)] sm:max-w-lg max-h-[88vh] overflow-y-auto bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.2)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.65)] p-5 sm:p-6">
+      <DialogContent className="tx-details-dialog-mobile w-[calc(100vw-1.5rem)] sm:max-w-lg max-h-[88dvh] overflow-y-auto overflow-x-hidden box-border bg-white dark:bg-[#131B2E] border border-slate-200 dark:border-white/[0.08] text-slate-900 dark:text-[#F8FAFC] rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.2)] dark:shadow-[0_20px_60px_rgba(0,0,0,0.65)] p-5 sm:p-6">
         <DialogHeader className="text-left space-y-2 pr-6">
           <div className="flex items-center gap-2.5">
             <div
@@ -272,15 +272,16 @@ export function TransactionDetailsDialog({
                     Reembolsable / Trabajo
                   </span>
                 )}
-                {transaction.is_installment && transaction.installment_count > 1 ? (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] text-[10px] font-bold uppercase">
-                    {transaction.installment_count} cuotas
-                  </span>
-                ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-[#CBD5E1] text-[10px] font-semibold">
-                    1 cuota
-                  </span>
-                )}
+                {isCredit &&
+                  (transaction.is_installment && transaction.installment_count > 1 ? (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#D4AF37] text-[10px] font-bold uppercase">
+                      {transaction.installment_count} cuotas
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-[#CBD5E1] text-[10px] font-semibold">
+                      1 cuota
+                    </span>
+                  ))}
                 {isCredit && (
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${

@@ -8,12 +8,14 @@ import {
   DashboardLayoutSchema,
   type DashboardLayoutConfig,
   DEFAULT_DASHBOARD_LAYOUT,
+  reconcileDashboardLayout,
 } from "@/lib/validations/finance";
 
 /**
  * Obtiene la configuración de diseño del Dashboard para el usuario autenticado.
- * Si el usuario no tiene preferencias guardadas en la base de datos, inicializa
- * el registro con la configuración predeterminada de forma transparente.
+ * Si aún no existe registro de preferencias en la base de datos, inicializa
+ * el registro con la configuración predeterminada.
+ * Ante errores de lectura o datos corruptos, devuelve error sin pisar con default.
  */
 export async function getDashboardLayout(): Promise<ActionResult<DashboardLayoutConfig>> {
   try {
@@ -35,11 +37,14 @@ export async function getDashboardLayout(): Promise<ActionResult<DashboardLayout
       .maybeSingle();
 
     if (error) {
-      return { success: false, error: `Database error: ${error.message}` };
+      console.error("[getDashboardLayout] Error de lectura:", error.message);
+      return {
+        success: false,
+        error: "No se pudieron cargar las preferencias guardadas del dashboard.",
+      };
     }
 
     if (!data || !data.dashboard_layout) {
-      // Si aún no existe el registro de preferencias para este usuario, inicializarlo
       const { error: insertError } = await supabase
         .from("user_preferences")
         .upsert(
@@ -51,29 +56,34 @@ export async function getDashboardLayout(): Promise<ActionResult<DashboardLayout
         );
 
       if (insertError) {
-        console.error("Error al sembrar preferencias por defecto:", insertError.message);
+        console.error("[getDashboardLayout] Error al sembrar preferencias:", insertError.message);
       }
 
       return { success: true, data: DEFAULT_DASHBOARD_LAYOUT };
     }
 
-    // Validar la estructura persistida con Zod
     const parsed = DashboardLayoutSchema.safeParse(data.dashboard_layout);
     if (!parsed.success) {
-      // Si los datos guardados estuviesen corruptos o desactualizados, retornar el layout por defecto
-      return { success: true, data: DEFAULT_DASHBOARD_LAYOUT };
+      console.error("[getDashboardLayout] Payload inválido en user_preferences:", parsed.error.flatten());
+      return {
+        success: false,
+        error: "Las preferencias guardadas del dashboard tienen un formato inválido.",
+      };
     }
 
-    return { success: true, data: parsed.data };
+    return { success: true, data: reconcileDashboardLayout(parsed.data) };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Error inesperado al obtener preferencias";
-    return { success: false, error: message };
+    console.error("[getDashboardLayout] Excepción inesperada:", err);
+    return {
+      success: false,
+      error: "Error inesperado al cargar las preferencias del dashboard.",
+    };
   }
 }
 
 /**
  * Guarda o actualiza la configuración personalizada del layout del Dashboard para el usuario autenticado.
- * Valida la estructura mediante Zod y persiste el JSONB de forma aislada.
+ * Valida la estructura mediante Zod y persiste el JSONB aislado por user_id.
  */
 export async function saveDashboardLayout(
   layoutConfig: unknown
@@ -90,20 +100,18 @@ export async function saveDashboardLayout(
       return { success: false, error: "Unauthorized: User is not authenticated" };
     }
 
-    // Validación rigurosa con Zod
     const parseResult = DashboardLayoutSchema.safeParse(layoutConfig);
     if (!parseResult.success) {
       const validationErrors = parseResult.error.flatten().fieldErrors;
       return {
         success: false,
-        error: "Configuración de layout de dashboard inválida",
+        error: "Configuración de layout de dashboard inválida.",
         validationErrors,
       };
     }
 
-    const validatedLayout = parseResult.data;
+    const validatedLayout = reconcileDashboardLayout(parseResult.data);
 
-    // Actualizar o insertar de forma segura vinculada exclusivamente al user.id
     const { error: upsertError } = await supabase
       .from("user_preferences")
       .upsert(
@@ -116,14 +124,21 @@ export async function saveDashboardLayout(
       );
 
     if (upsertError) {
-      return { success: false, error: `Database error: ${upsertError.message}` };
+      console.error("[saveDashboardLayout] Error de upsert:", upsertError.message);
+      return {
+        success: false,
+        error: "No se pudo sincronizar la personalización con la nube. Tus cambios siguen visibles en este dispositivo.",
+      };
     }
 
     revalidatePath("/");
     return { success: true, data: validatedLayout };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Error inesperado al guardar preferencias";
-    return { success: false, error: message };
+    console.error("[saveDashboardLayout] Excepción inesperada:", err);
+    return {
+      success: false,
+      error: "Error inesperado al guardar la personalización del dashboard.",
+    };
   }
 }
 

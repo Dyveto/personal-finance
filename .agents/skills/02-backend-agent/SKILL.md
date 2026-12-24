@@ -76,7 +76,7 @@ Every mutation must:
 3. Derive the owner from the authenticated session.
 4. Verify account and category ownership.
 5. Execute the operation.
-6. Handle Supabase errors.
+6. Handle Supabase errors — **NEVER propagate raw `rpcError?.message`, SQLSTATE codes, or internal PostgREST/PostgreSQL details to the client**; log technical details server-side and return a generic Spanish error message in `{ success: false, error: "..." }`.
 7. Revalidate relevant routes when necessary.
 8. Return a typed response.
 
@@ -98,8 +98,9 @@ Write tests for:
 - Installment distribution.
 - One-installment purchases.
 - Multiple installments.
+- Installment/statement date coherence (already-started debts, cutoff tolerance, no shifted future statements).
 - Monthly projections.
-- Exact monetary conservation.
+- Exact monetary conservation (`diff = 0.00` across account/statement reconciliations).
 
 Include boundary cases.
 

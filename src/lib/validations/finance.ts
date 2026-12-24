@@ -670,6 +670,9 @@ export type RevertStatementPaymentInput = z.infer<typeof RevertStatementPaymentS
  */
 export const DEFAULT_DASHBOARD_WIDGET_ORDER = [
   "kpi_summary",
+  "period_metrics",
+  "period_records",
+  "pockets_summary",
   "financial_charts",
   "installment_projections",
   "active_accounts",
@@ -688,6 +691,9 @@ export const DashboardLayoutSchema = z.object({
   visible_widgets: z
     .array(z.string().trim().min(1, "El ID del widget no puede estar vacío"))
     .default([...DEFAULT_DASHBOARD_WIDGET_ORDER]),
+  hidden_widgets: z
+    .array(z.string().trim().min(1, "El ID del widget no puede estar vacío"))
+    .default([]),
   collapsed_widgets: z
     .array(z.string().trim().min(1, "El ID del widget no puede estar vacío"))
     .default([]),
@@ -701,8 +707,77 @@ export type DashboardLayoutConfig = z.infer<typeof DashboardLayoutSchema>;
 export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayoutConfig = {
   widget_order: [...DEFAULT_DASHBOARD_WIDGET_ORDER],
   visible_widgets: [...DEFAULT_DASHBOARD_WIDGET_ORDER],
+  hidden_widgets: [],
   collapsed_widgets: [],
 };
+
+/**
+ * Reconcilia un layout persistido contra el catálogo actual de widgets
+ * respetando estrictamente `hidden_widgets` (regla anti-reaparición).
+ */
+export function reconcileDashboardLayout(
+  saved: Partial<DashboardLayoutConfig> | null | undefined,
+  catalogIds: readonly string[] = DEFAULT_DASHBOARD_WIDGET_ORDER
+): DashboardLayoutConfig {
+  if (!saved) {
+    return {
+      widget_order: [...catalogIds],
+      visible_widgets: [...catalogIds],
+      hidden_widgets: [],
+      collapsed_widgets: [],
+    };
+  }
+
+  const rawOrder = Array.isArray(saved.widget_order)
+    ? Array.from(new Set(saved.widget_order.filter((id) => id.trim().length > 0)))
+    : [];
+  const savedOrderSet = new Set(rawOrder);
+  const missingNewIds = catalogIds.filter((id) => !savedOrderSet.has(id));
+  const mergedOrder = rawOrder.length > 0 ? [...rawOrder, ...missingNewIds] : [...catalogIds];
+
+  const explicitHiddenSet = new Set(
+    Array.isArray(saved.hidden_widgets)
+      ? saved.hidden_widgets.filter((id) => id.trim().length > 0)
+      : []
+  );
+
+  // Todo widget que estaba en saved.widget_order pero no en saved.visible_widgets
+  // también se considera explícitamente oculto (compatibilidad con layouts previos).
+  const savedVisibleArr = Array.isArray(saved.visible_widgets)
+    ? saved.visible_widgets.filter((id) => id.trim().length > 0)
+    : undefined;
+  const savedVisibleSet = savedVisibleArr !== undefined ? new Set(savedVisibleArr) : null;
+
+  for (const id of rawOrder) {
+    if (savedVisibleSet && !savedVisibleSet.has(id)) {
+      explicitHiddenSet.add(id);
+    }
+  }
+
+  const finalVisible: string[] = [];
+  const finalHidden: string[] = [];
+
+  for (const id of mergedOrder) {
+    if (explicitHiddenSet.has(id)) {
+      finalHidden.push(id);
+    } else if (savedVisibleSet === null || savedVisibleSet.has(id) || missingNewIds.includes(id)) {
+      finalVisible.push(id);
+    } else {
+      finalHidden.push(id);
+    }
+  }
+
+  const collapsed = Array.isArray(saved.collapsed_widgets)
+    ? Array.from(new Set(saved.collapsed_widgets.filter((id) => id.trim().length > 0)))
+    : [];
+
+  return {
+    widget_order: mergedOrder,
+    visible_widgets: finalVisible,
+    hidden_widgets: finalHidden,
+    collapsed_widgets: collapsed,
+  };
+}
 
 // Re-exportación de esquemas y tipos para parseo de SMS/notificaciones bancarias
 export {

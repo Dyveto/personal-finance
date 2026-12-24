@@ -131,3 +131,14 @@ Update BOARD.md with:
 - Known issues.
 
 Do not mark complete until frontend integration is functional.
+
+## PRE-FINISH CHECKLIST (MOBILE, SAFARI/WEBKIT & RESILIENCE)
+
+Before marking any UI task `COMPLETED`, verify:
+
+- **Safari/WebKit & Safe Areas:** `viewport-fit=cover` intact, `env(safe-area-inset-*)` respected with `max(...)` fallback on header/drawer/main/modals, `dvh`/`svh` used instead of `100vh`, `touch-action: manipulation` and `-webkit-overflow-scrolling: touch` (`.touch-scroll`) applied where needed.
+- **Zero Horizontal Overflow (`390px`):** `min-w-0`, `max-w-full`, `overflow-x-clip` (pages/root) and `overflow-x-hidden` (modals/forms) applied; no clipped buttons or sideways drift in narrow viewports.
+- **Mobile Typography, Touch Targets & Inputs:** Mobile-first sizing: base body `text-sm` (14px), editable controls (`input`, `select`, `textarea`) and main buttons `font-size >= 16px` (`text-base`) on mobile to prevent iOS auto-zoom, no micro-text `< 12px` (except punctual badges), touch targets `>= 44px` (`h-11`), and comfortable lateral padding (`px-4` / `mx-3`).
+- **Modals & Overlays:** Bounded height (`max-h-[calc(100dvh-...)]`), accessible close button (`X` / `Escape` / click outside), clean state reset on close, no residual `body` scroll lock.
+- **Loading, Empty & Error States:** Visible loading spinners/disabled submit buttons, clear empty states, and friendly Spanish error fallbacks (no silent crashes or blank screens).
+- **Theme Contrast:** Verified legible contrast for both Light and Dark modes per `.agents-team/DESIGN.md`.
